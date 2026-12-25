@@ -10,6 +10,7 @@
 		08841667598F6DBBDD4E0C0A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C8E66823BD85ACA9888BF549 /* Assets.xcassets */; };
 		0F6A2BD028270AF30580E380 /* BillboardCarousel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 537EDF77AD4580EDA1B699E9 /* BillboardCarousel.swift */; };
 		12F65C9D9799652D8D080C22 /* Titles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65737C5DBF215AE3BB2FA6D3 /* Titles.swift */; };
+		27120CA29E044C200302B0D6 /* MediaFacts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CE145962508B694A2814CE1 /* MediaFacts.swift */; };
 		27C9A3B8680DC41D80D80012 /* AppFonts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33A97506D9A341348DB370D0 /* AppFonts.swift */; };
 		2933E2D2752A1A102B0BD141 /* OfflineControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42160F8D20C476B0FB7A3F25 /* OfflineControls.swift */; };
 		2D20FF2D6260524EA417479A /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECBAFE54183407A1BB0F08EF /* Keychain.swift */; };
@@ -23,9 +24,11 @@
 		524C0050CB1DE45A7A538FD8 /* Cards.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C198E17F04A8DCB61F7DAA3 /* Cards.swift */; };
 		61DE71B81374B34C787759FC /* DownloadSubviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B4DA020BBD2909FAE7C7D63 /* DownloadSubviews.swift */; };
 		647C38C7303F35E9316D89AB /* Activity.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8C9DD6AE4BA4A59100A306C /* Activity.swift */; };
+		69981E7D5F8DA0EE23EB880A /* MPVScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0997C10691CAF03BD9C8561 /* MPVScreen.swift */; };
 		6ADD7D1404F3139664294805 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AF98A0E33671D92A40B0D2F /* HomeView.swift */; };
 		6B9C51A307202C6593C91763 /* OfflineStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E5D00D531E26218117B0CEC /* OfflineStore.swift */; };
 		6C180CA8D1E591A46AA62395 /* OfflineSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 162B73C51C10653D3FF81114 /* OfflineSession.swift */; };
+		6D333E10C679DF820097F5E1 /* MPVUI in Frameworks */ = {isa = PBXBuildFile; platformFilters = (tvos, ios, ); productRef = C94D9BA1826BEAB3ABAD3AE5 /* MPVUI */; };
 		6F5F550FE35A1F36F0DA11BB /* OfflineRoot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 463D50A15A2C25C77D270071 /* OfflineRoot.swift */; };
 		7795ED0151FAB30AD9CE800D /* SignInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F0CF073352BF92919EB4AD7 /* SignInView.swift */; };
 		80AED3469144C051A9632E53 /* Media.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47CA3365047BD235D94EB72B /* Media.swift */; };
@@ -63,6 +66,7 @@
 		0B488BE27AC7E9E4E90FC5E5 /* Ambient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Ambient.swift; sourceTree = "<group>"; };
 		1341FEC40A45EFC4901DEF31 /* TrailerPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrailerPreview.swift; sourceTree = "<group>"; };
 		162B73C51C10653D3FF81114 /* OfflineSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineSession.swift; sourceTree = "<group>"; };
+		2CE145962508B694A2814CE1 /* MediaFacts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaFacts.swift; sourceTree = "<group>"; };
 		33A97506D9A341348DB370D0 /* AppFonts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppFonts.swift; sourceTree = "<group>"; };
 		3D5C65B0E32DEB126091FC03 /* Jellyfin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Jellyfin.swift; sourceTree = "<group>"; };
 		42160F8D20C476B0FB7A3F25 /* OfflineControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineControls.swift; sourceTree = "<group>"; };
@@ -90,6 +94,7 @@
 		959E4C65FADD82EA9BC8D8CC /* Platform.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Platform.swift; sourceTree = "<group>"; };
 		963DA7F16290820547997183 /* APIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIClient.swift; sourceTree = "<group>"; };
 		9DA1D41E73260088CE4BB9A5 /* OfflineLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineLibraryView.swift; sourceTree = "<group>"; };
+		A0997C10691CAF03BD9C8561 /* MPVScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MPVScreen.swift; sourceTree = "<group>"; };
 		B26D54D51E8A2952B37577D9 /* Player.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Player.swift; sourceTree = "<group>"; };
 		B4BD75DED69E6BAEE463807D /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
 		B5B075C60BAC804CE93C6D15 /* OfflineModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineModels.swift; sourceTree = "<group>"; };
@@ -111,6 +116,17 @@
 		FF9B2A00B3BD35D6B2B42F05 /* LibraryPlayButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryPlayButton.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
+/* Begin PBXFrameworksBuildPhase section */
+		C4B0CA5496D35D44AD252175 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6D333E10C679DF820097F5E1 /* MPVUI in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
 /* Begin PBXGroup section */
 		00AD69525D81E4CE6FCF6745 /* HolyArrs */ = {
 			isa = PBXGroup;
@@ -131,6 +147,7 @@
 			isa = PBXGroup;
 			children = (
 				03FD8969A677E546471530F2 /* AskSheet.swift */,
+				2CE145962508B694A2814CE1 /* MediaFacts.swift */,
 				C47BFD2011FB5B6DB0794588 /* TitleDetailView.swift */,
 			);
 			path = Title;
@@ -197,6 +214,7 @@
 			isa = PBXGroup;
 			children = (
 				5E6F673D1E089BB108457A22 /* JellyfinClient.swift */,
+				A0997C10691CAF03BD9C8561 /* MPVScreen.swift */,
 				B26D54D51E8A2952B37577D9 /* Player.swift */,
 				1341FEC40A45EFC4901DEF31 /* TrailerPreview.swift */,
 			);
@@ -346,6 +364,7 @@
 			buildPhases = (
 				EA5DB261376EE37AEE91FE2B /* Sources */,
 				76764FDAFFEBEF87F642B69D /* Resources */,
+				C4B0CA5496D35D44AD252175 /* Frameworks */,
 			);
 			buildRules = (
 			);
@@ -353,6 +372,7 @@
 			);
 			name = HolyArrs;
 			packageProductDependencies = (
+				C94D9BA1826BEAB3ABAD3AE5 /* MPVUI */,
 			);
 			productName = HolyArrs;
 			productReference = FAF88AD5563D126B62BA033A /* HolyArrs.app */;
@@ -382,6 +402,9 @@
 			);
 			mainGroup = BA13879C11AD3D3446E58DD0;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				B703C8E7B5393923BBC89313 /* XCRemoteSwiftPackageReference "MPVUI" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = A99B1745845FCF14F44E712B /* Products */;
 			projectDirPath = "";
@@ -433,7 +456,9 @@
 				E274C80055C0D5DA90678CEC /* LibraryPlayButton.swift in Sources */,
 				95101F14A0C780FFAEDB6DDB /* LibraryView.swift in Sources */,
 				4C3DCCF23E7527BDC3E1C8EF /* Loadable.swift in Sources */,
+				69981E7D5F8DA0EE23EB880A /* MPVScreen.swift in Sources */,
 				80AED3469144C051A9632E53 /* Media.swift in Sources */,
+				27120CA29E044C200302B0D6 /* MediaFacts.swift in Sources */,
 				2933E2D2752A1A102B0BD141 /* OfflineControls.swift in Sources */,
 				D10B4471C64682959588FE8A /* OfflineLibraryView.swift in Sources */,
 				396AFA8B0A21291BA8F73637 /* OfflineModels.swift in Sources */,
@@ -668,6 +693,25 @@
 			defaultConfigurationName = Debug;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		B703C8E7B5393923BBC89313 /* XCRemoteSwiftPackageReference "MPVUI" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/LePips/MPVUI";
+			requirement = {
+				kind = exactVersion;
+				version = 0.10.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		C94D9BA1826BEAB3ABAD3AE5 /* MPVUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = B703C8E7B5393923BBC89313 /* XCRemoteSwiftPackageReference "MPVUI" */;
+			productName = MPVUI;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = C06AD7F5459783CA03A36782 /* Project object */;
 }

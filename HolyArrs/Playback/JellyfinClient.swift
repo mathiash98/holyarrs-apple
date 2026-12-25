@@ -26,6 +26,14 @@ nonisolated struct JFItem: Codable, Hashable, Identifiable {
     var ParentThumbItemId: String?
     var ParentLogoItemId: String?
     var SeriesPrimaryImageTag: String?
+    nonisolated struct Track: Codable, Hashable {
+        var `Type`: String?
+        var Language: String?
+        var IsForced: Bool?
+        var IsHearingImpaired: Bool?
+    }
+    /// The file's audio and subtitle tracks, subtitle files next to it included.
+    var MediaStreams: [Track]?
     var Width: Int?
     var Height: Int?
 
@@ -60,6 +68,15 @@ nonisolated struct JFPlaybackInfo: Codable {
         var SupportsDirectStream: Bool?
         var TranscodingUrl: String?
         var ETag: String?
+        var MediaStreams: [Stream]?
+    }
+    nonisolated struct Stream: Codable {
+        var `Type`: String?
+        var Codec: String?
+        var Profile: String?
+        var VideoRange: String?
+        var BitDepth: Int?
+        var IsInterlaced: Bool?
     }
     var MediaSources: [Source]?
     var PlaySessionId: String?
@@ -174,7 +191,7 @@ final class JellyfinClient {
     }
 
     func episodes(series: String) async throws -> [JFItem] {
-        let a: JFItemsAnswer = try await get("/Shows/\(series)/Episodes?UserId=\(login.userID)&Fields=Overview")
+        let a: JFItemsAnswer = try await get("/Shows/\(series)/Episodes?UserId=\(login.userID)&Fields=Overview,MediaStreams")
         return a.Items ?? []
     }
 
@@ -190,6 +207,24 @@ final class JellyfinClient {
         return a.Items ?? []
     }
 
+    /// The newest episode of each series, the most recently added series first.
+    func latestEpisodes(limit: Int = 20) async throws -> [JFItem] {
+        let a: JFItemsAnswer = try await get("/Users/\(login.userID)/Items?Recursive=true&IncludeItemTypes=Episode&IsMissing=false&SortBy=DateCreated&SortOrder=Descending&Limit=300&Fields=Overview")
+        return Self.newestPerSeries(a.Items ?? [], limit: limit)
+    }
+
+    /// `items` come newest first. A season that arrived together is one card: its last episode (specials only when alone).
+    nonisolated static func newestPerSeries(_ items: [JFItem], limit: Int) -> [JFItem] {
+        var order: [String] = []
+        var best: [String: JFItem] = [:]
+        func rank(_ i: JFItem) -> (Int, Int) { (i.ParentIndexNumber ?? 0, i.IndexNumber ?? 0) }
+        for it in items {
+            let k = it.SeriesId ?? it.Id
+            if let b = best[k] { if rank(it) > rank(b) { best[k] = it } } else { order.append(k); best[k] = it }
+        }
+        return order.prefix(limit).compactMap { best[$0] }
+    }
+
     /// A landscape picture for an item: its own thumb/backdrop, or the series' for an episode.
     func wideImage(_ it: JFItem) -> String {
         if it.isEpisode, let p = it.ImageTags?["Primary"] { return base.absoluteString + "/Items/\(it.Id)/Images/Primary?maxWidth=800&tag=\(p)" }
@@ -200,19 +235,21 @@ final class JellyfinClient {
 
     // MARK: Playback
 
-    /// Asks Jellyfin how to play an item on AVPlayer and returns a URL AVPlayer can open.
-    func playbackURL(itemID: String) async throws -> (url: URL, mediaSourceID: String, playSessionID: String, method: String) {
+    /// Asks Jellyfin how to play an item and picks the player: Apple's when it can open the file or the server only
+    /// has to repackage it, else mpv on the original file. `engine` asks for one of them.
+    func playback(itemID: String, engine: PlayerEngine?) async throws -> Player.StreamInfo {
         let body = PlaybackInfoBody(UserId: login.userID, DeviceProfile: .avPlayer)
         let data = try await request("POST", "/Items/\(itemID)/PlaybackInfo?UserId=\(login.userID)", body: try JSONEncoder().encode(body))
         let info = try JSONDecoder().decode(JFPlaybackInfo.self, from: data)
         guard let src = info.MediaSources?.first, let srcID = src.Id else { throw APIError.transport("Jellyfin has no playable file for this item.") }
         let session = info.PlaySessionId ?? UUID().uuidString
-        if src.SupportsDirectPlay == true,
+        let engine = engine ?? PlayerEngine.best(for: src)
+        if src.SupportsDirectPlay == true || engine == .mpv,
            let u = URL(string: base.absoluteString + "/Videos/\(itemID)/stream?static=true&MediaSourceId=\(srcID)&PlaySessionId=\(session)&api_key=\(login.accessToken)") {
-            return (u, srcID, session, "DirectPlay")
+            return (u, srcID, session, "DirectPlay", engine)
         }
         if let t = src.TranscodingUrl, let u = URL(string: base.absoluteString + t) {
-            return (u, srcID, session, t.contains("static=true") ? "DirectStream" : "Transcode")
+            return (u, srcID, session, t.contains("static=true") ? "DirectStream" : "Transcode", .native)
         }
         throw APIError.transport("Jellyfin could not offer a stream Apple's player can play.")
     }

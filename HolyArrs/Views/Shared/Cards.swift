@@ -18,7 +18,14 @@ struct PosterCard: View {
     var inLibrary: Bool? = nil
     var ask: AskBrief? = nil
 
-    private var shownImage: String? { image ?? app.posterFallback(kind: kind, tmdb: tmdb, titleID: titleID) }
+    private var shownImage: String? {
+        #if os(tvOS)
+        // HolyArrs stores Library posters at 342 pixels only; Jellyfin has the full size.
+        if let image, image.hasPrefix("/api/v1/artwork/"), !image.dropFirst(16).contains("/"),
+           let large = app.posterFallback(kind: kind, tmdb: tmdb, titleID: titleID) { return large }
+        #endif
+        return image ?? app.posterFallback(kind: kind, tmdb: tmdb, titleID: titleID)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: titleGap) {
@@ -50,6 +57,7 @@ struct PosterCard: View {
             }
             .cardButton()
             .ambientOnFocus(backdrop)
+            .onAppear { app.rememberArt(backdrop, kind: kind, tmdb: tmdb, titleID: titleID) }
             .disabled(route == nil)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.xCallout.weight(.medium)).lineLimit(1)
@@ -347,6 +355,7 @@ struct TileCard: View {
             }
             .cardButton()
             .ambientOnFocus(ambient ?? art)
+            .onAppear { app.rememberArt(art ?? ambient, kind: kind, tmdb: tmdb, titleID: titleID) }
             .modifier(FocusReport(action: onFocusChange))
             .modifier(BoundFocus(binding: focusBinding, id: focusID))
             if let line, !line.isEmpty {

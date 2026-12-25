@@ -3,6 +3,7 @@ import SwiftUI
 enum TitleSource: Hashable {
     case tmdb(kind: String, id: String)
     case library(Int)
+    case jellyfinSeries(String)
 }
 
 /// One movie or show, whether it is in the library or not (the web's /title/[kind]/[tmdb]).
@@ -25,10 +26,12 @@ struct TitleDetailView: View {
         /// What Play starts: the movie, or the show's next episode.
         var playTarget: JFItem? { kind == "movie" ? jf : (nextUp ?? jfEpisodes.first) }
 
-        var name: String { meta?.name ?? lib?.name ?? "Untitled" }
+        var name: String { meta?.name ?? lib?.name ?? jf?.Name ?? "Untitled" }
         var titleID: Int? { lib?.id ?? meta?.title_id }
         var inLibrary: Bool { lib != nil || meta?.in_library == true }
         var ask: AskBrief? { meta?.ask }
+        /// Kept, not worked out on every redraw: a long show has thousands of tracks.
+        var tracks = TrackSummary([])
     }
 
     @State private var state: Loadable<Model> = .loading
@@ -36,6 +39,11 @@ struct TitleDetailView: View {
     @State private var actionError: String?
     @State private var notice: String?
     @State private var showConnect = false
+    @State private var showQuality = false
+    /// Bumped when a better copy starts to download, so its progress is followed although a file is already here.
+    @State private var betterFound = 0
+    /// Qualities kept as a copy of their own (such as 4K) that this person may ask for.
+    @State private var extraQualities: [AskLimit.Line] = []
     /// Active downloads for this title, refreshed while any are running.
     @State private var downloads: [DownloadRow] = []
     @State private var starting = false
@@ -52,14 +60,13 @@ struct TitleDetailView: View {
                 VStack(alignment: .leading, spacing: Metrics.rowSpacing) {
                     header(m)
                     ActionErrorBanner(message: $actionError)
-                    if let notice {
-                        Label(notice, systemImage: "checkmark.circle.fill").foregroundStyle(.green).padding(.horizontal, Metrics.gutter)
-                    }
-                    if m.kind == "show", let tmdb = m.tmdb {
-                        SeasonsSection(tmdb: tmdb, seasons: seasons(m), library: m.lib?.show?.seasons ?? [], jfEpisodes: m.jfEpisodes, series: m.jf) { ep in
+                    if m.kind != "show" { TracksSection(tracks: m.tracks) }
+                    if m.kind == "show" {
+                        SeasonsSection(tmdb: m.tmdb, seasons: seasons(m), library: m.lib?.show?.seasons ?? [], jfEpisodes: m.jfEpisodes, series: m.jf) { ep in
                             Task { await play(ep, resume: true) }
                         }
                     }
+                    if m.kind == "show" { TracksSection(tracks: m.tracks) }
                     let cast = (m.meta?.people ?? []).filter { $0.name != nil }
                     if !cast.isEmpty {
                         Shelf(title: "Cast & crew", items: cast.map { IdentifiedPerson(p: $0) }) { ip in
@@ -77,6 +84,15 @@ struct TitleDetailView: View {
             // Start the page at the very top of the screen (no room kept for the hidden tab bar).
             .ignoresSafeArea(edges: .top)
             #endif
+            .confirmationDialog("Better quality", isPresented: $showQuality, titleVisibility: .visible) {
+                if canSearch { Button("Look for a better copy now") { Task { await findBetter(m) } } }
+                ForEach(askableQualities(m)) { q in
+                    Button("Ask for \(qualityName(q))") { Task { await askQuality(q, m) } }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(qualityMessage(m))
+            }
             .sheet(isPresented: $showConnect) {
                 JellyfinConnectSheet {
                     showConnect = false
@@ -84,7 +100,7 @@ struct TitleDetailView: View {
                 }
             }
             .sheet(isPresented: $showAsk) {
-                AskSheet(kind: m.kind, tmdb: m.tmdb ?? "", name: m.name, year: m.meta?.year ?? m.lib?.year, poster: m.meta?.poster ?? m.lib?.poster, seasons: seasons(m)) { ok in
+                AskSheet(kind: m.kind, tmdb: m.tmdb ?? "", name: m.name, year: m.meta?.year ?? m.lib?.year, poster: m.meta?.poster ?? m.lib?.poster, seasons: askableSeasons(m)) { ok in
                     showAsk = false
                     if ok {
                         notice = "Asked for \(m.name)."
@@ -102,7 +118,7 @@ struct TitleDetailView: View {
         .toolbar(.hidden, for: .tabBar)
         #endif
         .task { if state.value == nil { await load() } }
-        .task(id: state.value?.titleID) { await watchDownloads() }
+        .task(id: "\(state.value?.titleID ?? 0)/\(betterFound)") { await watchDownloads() }
         // Select Play (it can show up a moment later, once Jellyfin answers) or else Ask, while the page is new.
         .task(id: mainButton) {
             guard let b = mainButton, Date().timeIntervalSince(openedAt) < 6 else { return }
@@ -113,7 +129,18 @@ struct TitleDetailView: View {
 
     private func seasons(_ m: Model) -> [TitleMeta.Season] {
         if let s = m.meta?.seasons, !s.isEmpty { return s.filter { $0.number > 0 } }
-        return (m.lib?.show?.seasons ?? []).filter { $0.number > 0 }.map { TitleMeta.Season(number: $0.number, episode_count: $0.episodes, year: nil, name: $0.name) }
+        if let library = m.lib?.show?.seasons, !library.isEmpty {
+            return library.filter { $0.number > 0 }.map { TitleMeta.Season(number: $0.number, episode_count: $0.episodes, year: nil, name: $0.name) }
+        }
+        return Dictionary(grouping: m.jfEpisodes) { $0.ParentIndexNumber ?? 0 }
+            .sorted { $0.key < $1.key }
+            .map { TitleMeta.Season(number: $0.key, episode_count: $0.value.count, name: $0.key == 0 ? "Specials" : nil) }
+    }
+
+    /// The seasons an ask would add something for. HolyArrs refuses the ones it already has or already looks for.
+    private func askableSeasons(_ m: Model) -> [TitleMeta.Season] {
+        guard let lib = m.lib else { return seasons(m) }
+        return seasons(m).filter { lib.seasonState($0.number) == .canAsk && $0.episode_count != 0 }
     }
 
     // MARK: Header
@@ -122,8 +149,9 @@ struct TitleDetailView: View {
     private func header(_ m: Model) -> some View {
         Billboard(content: BillboardContent(kind: m.kind, tmdb: m.tmdb, titleID: m.titleID, name: m.name,
                                             logo: m.meta?.logo ?? m.lib?.logo, backdrop: m.meta?.backdrop ?? m.lib?.backdrop,
-                                            tagline: m.meta?.tagline, meta: [metaLine(m)], pills: pills(m), downloads: myMovieAsk(m) == nil ? downloads : [],
-                                            overview: m.meta?.overview ?? m.lib?.overview),
+                                            standIn: app.rememberedArt(kind: m.kind, tmdb: m.tmdb, titleID: m.titleID),
+                                            tagline: m.meta?.tagline, headline: notice, meta: [metaLine(m)], pills: pills(m), downloads: myMovieAsk(m) == nil ? downloads : [],
+                                            overview: m.meta?.overview ?? m.lib?.overview ?? m.jf?.Overview),
                   height: headerHeight, overviewLines: overviewLines) {
             actions(m)
         }
@@ -223,7 +251,7 @@ struct TitleDetailView: View {
                 .disabled(asking || !mayAsk)
                 .focused($mainFocus, equals: .ask)
             }
-            if m.kind == "show", m.tmdb != nil, m.meta?.never_add != true {
+            if m.kind == "show", m.tmdb != nil, m.meta?.never_add != true, !askableSeasons(m).isEmpty {
                 Button {
                     showAsk = true
                 } label: {
@@ -231,6 +259,15 @@ struct TitleDetailView: View {
                 }
                 .secondaryAction()
                 .disabled(asking || !mayAsk)
+            }
+            if m.lib?.hasFiles == true, canSearch || !askableQualities(m).isEmpty {
+                Button {
+                    showQuality = true
+                } label: {
+                    Label("Better quality", systemImage: "arrow.up.circle")
+                }
+                .secondaryAction()
+                .disabled(asking)
             }
             if let key = m.meta?.trailerKey {
                 Button {
@@ -241,6 +278,82 @@ struct TitleDetailView: View {
                 .secondaryAction()
             }
         }
+    }
+
+    // MARK: Better quality
+
+    /// Searching changes the library, so it needs the manage permission; asking for 4K needs only the ask one.
+    private var canSearch: Bool { app.me?.can("manage_library") == true }
+
+    private func askableQualities(_ m: Model) -> [AskLimit.Line] {
+        guard mayAsk, m.tmdb != nil, m.meta?.never_add != true else { return [] }
+        let have = m.kind == "movie" ? m.lib?.fileQuality?.label : nil
+        return extraQualities.filter { !($0.id == "4k" && have == "4K") }
+    }
+
+    private func qualityName(_ q: AskLimit.Line) -> String {
+        if let n = q.name, !n.isEmpty { return n }
+        return q.id == "4k" ? "4K" : q.id
+    }
+
+    private func qualityMessage(_ m: Model) -> String {
+        let now = m.lib?.fileQuality.map { [$0.label, $0.detail].filter { !$0.isEmpty }.joined(separator: " · ") }
+            ?? app.quality(kind: m.kind, tmdb: m.tmdb, titleID: m.titleID)
+        return (now.map { "You have \($0). " } ?? "") + "A better copy replaces this one when it fits your quality rules."
+    }
+
+    private func askQuality(_ q: AskLimit.Line, _ m: Model) async {
+        guard let c = app.client, let tmdb = m.tmdb else { return }
+        asking = true
+        defer { asking = false }
+        do {
+            var body = AskBody(id: "tmdb:\(tmdb)", kind: m.kind)
+            body.quality = q.id
+            // A show: the seasons that are here now, not the ones nobody asked for.
+            if m.kind == "show" { body.seasons = (m.lib?.show?.seasons ?? []).filter { $0.number > 0 && ($0.in_library ?? 0) > 0 }.map(\.number) }
+            let _: AskAnswer = try await c.post("/asks", body: body)
+            notice = "Asked for \(m.name) in \(qualityName(q))."
+            await load()
+        } catch {
+            actionError = "Could not ask for \(qualityName(q)): \(error.localizedDescription)"
+        }
+    }
+
+    /// Starts a search for a better copy and says how it went.
+    private func findBetter(_ m: Model) async {
+        guard let c = app.client, let id = m.titleID else { return }
+        asking = true
+        let before = (try? await c.get("/titles/\(id)/search-outcome", as: SearchOutcome.self))?.at
+        do {
+            let a: SearchStarted = try await c.post("/titles/\(id)/search", body: Empty())
+            asking = false
+            guard a.job_ids?.isEmpty == false else {
+                notice = "Nothing to look for: HolyArrs is happy with the quality of every episode it keeps up to date."
+                return
+            }
+        } catch {
+            asking = false
+            actionError = "Could not look for a better copy: \(error.localizedDescription)"
+            return
+        }
+        notice = "Looking for a better copy…"
+        for _ in 0 ..< 18 {
+            try? await Task.sleep(for: .seconds(5))
+            if Task.isCancelled { return }
+            if let d: DownloadsAnswer = try? await c.get("/downloads/view?limit=200"),
+               case let mine = (d.downloads ?? []).filter({ $0.title_id == id && !$0.isDone }), !mine.isEmpty {
+                downloads = mine
+                notice = "Found a better copy. It is downloading now."
+                betterFound += 1
+                return
+            }
+            // A show is many searches; only a movie's single one says when it is over.
+            if m.kind == "movie", let o: SearchOutcome = try? await c.get("/titles/\(id)/search-outcome"), o.empty == true, o.at != before {
+                notice = o.refused == true ? "Other copies were found, but none is better by your quality rules." : "No better copy was found right now."
+                return
+            }
+        }
+        notice = "Still looking. A better copy shows up in Downloads when one is found."
     }
 
     private var mainButton: MainButton? {
@@ -265,7 +378,10 @@ struct TitleDetailView: View {
         asking = true
         defer { asking = false }
         do {
-            let _: AskAnswer = try await c.post("/asks", body: AskBody(id: "tmdb:\(tmdb)", kind: m.kind))
+            var body = AskBody(id: "tmdb:\(tmdb)", kind: m.kind)
+            // A show that is partly in the library: only the seasons it does not have or look for yet.
+            if m.kind == "show", m.lib != nil { body.seasons = askableSeasons(m).map(\.number) }
+            let _: AskAnswer = try await c.post("/asks", body: body)
             await load()
         } catch {
             actionError = "Could not ask for \(m.name): \(error.localizedDescription)"
@@ -306,7 +422,8 @@ struct TitleDetailView: View {
         if let a = m.ask, a.mine == true, a.state == "asked" || a.state == "approved" { return false }
         // A movie can be asked for until it is on disk (also when it is wanted in the library without an ask).
         if m.kind == "movie" { return m.lib?.hasFiles != true }
-        return true
+        // A show in the library: only while a season is neither there nor already being looked for.
+        return m.lib == nil || !askableSeasons(m).isEmpty
     }
 
     private func playLabel(_ t: JFItem, _ m: Model) -> String {
@@ -325,8 +442,8 @@ struct TitleDetailView: View {
         do {
             // Re-read the item so the resume point is current (it may have changed in another app).
             let fresh = (try? await j.item(it.Id)) ?? it
-            if await OfflineHooks.playIfDownloaded(fresh, resume: resume) { return }
-            try await Player.play(fresh, client: j, from: resume ? fresh.resumeSeconds : nil)
+            if await OfflineHooks.playIfDownloaded(fresh, resume: resume, openShow: { _ in }) { return }
+            try await Player.play(fresh, client: j, from: resume ? fresh.resumeSeconds : nil, openShow: { _ in })
         } catch {
             actionError = "Could not start playback: \(error.localizedDescription)"
         }
@@ -370,6 +487,12 @@ struct TitleDetailView: View {
                 out.append(lib.slots?.first?.state_label ?? "Wanted")
             }
             if lib.isDownloading && downloads.isEmpty { out.append("Downloading") }
+            // Why there is no Ask button: HolyArrs already looks for these.
+            let looking = (lib.show?.seasons ?? []).reduce(0) { n, s in
+                if s.number > 0, case .looking(let missing) = lib.seasonState(s.number) { return n + missing }
+                return n
+            }
+            if looking > 0 { out.append("Looking for \(looking) missing episode\(looking == 1 ? "" : "s")") }
         } else if m.inLibrary {
             out.append("In library")
         }
@@ -381,6 +504,7 @@ struct TitleDetailView: View {
         if let a = m.ask, let label = a.state_label ?? a.state, m.lib?.hasFiles != true, myMovieAsk(m) == nil {
             out.append("Asked · \(label)")
         }
+        if let s = m.tracks.short { out.append(s) }
         if m.kind == "movie", let p = m.jf?.progress {
             out.append("\(Int(p * 100))% watched")
         }
@@ -391,7 +515,7 @@ struct TitleDetailView: View {
     private func watchDownloads() async {
         guard let c = app.client else { return }
         while !Task.isCancelled {
-            guard let m = state.value, let lib = m.lib, !(lib.kind == "movie" && lib.hasFiles) || lib.isDownloading else {
+            guard let m = state.value, let lib = m.lib, !(lib.kind == "movie" && lib.hasFiles) || lib.isDownloading || betterFound > 0 else {
                 downloads = []
                 return
             }
@@ -422,7 +546,13 @@ struct TitleDetailView: View {
             var kind: String
             var tmdb: String?
             var lib: LibraryTitle?
+            var series: JFItem?
             switch source {
+            case let .jellyfinSeries(id):
+                guard let j = app.jellyfinClient else { throw APIError.transport("Connect Jellyfin to open this show.") }
+                series = try await j.item(id)
+                kind = "show"
+                tmdb = series?.ProviderIds?["Tmdb"]
             case let .tmdb(k, id):
                 kind = k
                 tmdb = id
@@ -443,17 +573,25 @@ struct TitleDetailView: View {
             if lib == nil, let id = meta?.title_id {
                 lib = try? await c.get("/titles/\(id)")
             }
-            var model = Model(kind: kind, tmdb: tmdb, meta: meta, lib: lib)
+            var model = Model(kind: kind, tmdb: tmdb, meta: meta, lib: lib, jf: series)
             state = .loaded(model)
             if app.debugOpenAsk { app.debugOpenAsk = false; showAsk = true }
-            if let j = app.jellyfinClient,
-               let id = await j.itemID(kind: kind, tmdb: tmdb, tvdb: lib?.ids?.tvdb?.value) {
-                model.jf = try? await j.item(id)
-                if kind == "show" {
-                    model.nextUp = (try? await j.nextUp(series: id, limit: 1))?.first
-                    model.jfEpisodes = (try? await j.episodes(series: id)) ?? []
+            if let j = app.jellyfinClient {
+                let id: String?
+                if let series { id = series.Id }
+                else { id = await j.itemID(kind: kind, tmdb: tmdb, tvdb: lib?.ids?.tvdb?.value) }
+                if let id {
+                    if model.jf == nil { model.jf = try? await j.item(id) }
+                    if kind == "show" {
+                        model.nextUp = (try? await j.nextUp(series: id, limit: 1))?.first
+                        model.jfEpisodes = (try? await j.episodes(series: id)) ?? []
+                    }
+                    model.tracks = TrackSummary(kind == "show" ? model.jfEpisodes : [model.jf].compactMap { $0 })
+                    state = .loaded(model)
                 }
-                state = .loaded(model)
+            }
+            if lib?.hasFiles == true, let l: AskLimit = try? await c.get("/asks/limit") {
+                extraQualities = ((kind == "show" ? l.qualities?.show : l.qualities?.movie) ?? []).filter { $0.extra == true || $0.id == "4k" }
             }
             #if DEBUG
             if app.debugAutoPlay > 0, let t = model.playTarget {
@@ -499,7 +637,7 @@ private struct IdentifiedPerson: Identifiable {
 /// Seasons of a show with library counts, and the chosen season's episodes.
 struct SeasonsSection: View {
     @Environment(AppModel.self) private var app
-    let tmdb: String
+    let tmdb: String?
     let seasons: [TitleMeta.Season]
     let library: [LibraryTitle.ShowInfo.Season]
     var jfEpisodes: [JFItem] = []
@@ -541,9 +679,10 @@ struct SeasonsSection: View {
                 OfflineSeasonButton(episodes: jfEpisodes.filter { $0.ParentIndexNumber == selected }, series: series)
                 if loading {
                     ProgressView().frame(maxWidth: .infinity)
-                } else if !episodes.isEmpty {
+                } else {
+                    let rows = episodes.isEmpty ? jellyfinEpisodeRows : episodes
                     LazyVStack(alignment: .leading, spacing: 12) {
-                        ForEach(episodes) { e in
+                        ForEach(rows) { e in
                             let jf = jfEpisodes.first { $0.ParentIndexNumber == selected && $0.IndexNumber == e.number }
                             HStack(spacing: 12) {
                                 EpisodeRow(e: e, jf: jf, play: play)
@@ -572,8 +711,15 @@ struct SeasonsSection: View {
         return p.joined(separator: " · ")
     }
 
+    private var jellyfinEpisodeRows: [SeasonEpisodes.Episode] {
+        jfEpisodes.filter { $0.ParentIndexNumber == selected }.compactMap { item in
+            guard let number = item.IndexNumber else { return nil }
+            return SeasonEpisodes.Episode(number: number, name: item.Name, overview: item.Overview)
+        }
+    }
+
     private func loadEpisodes() async {
-        guard let n = selected, let c = app.client else { return }
+        guard let n = selected, let tmdb, let c = app.client else { return }
         loading = true
         defer { loading = false }
         episodes = (try? await c.get("/metadata/show/\(tmdb.q)/seasons/\(n)", as: SeasonEpisodes.self))?.episodes ?? []
@@ -627,7 +773,7 @@ struct EpisodeRow: View {
                     Text("\(e.number). \(e.name ?? "Episode \(e.number)")").font(.xHeadline)
                     if jf?.UserData?.Played == true { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
                 }
-                Text([e.air_day.flatMap { HADate.parse($0) }?.formatted(date: .abbreviated, time: .omitted), Fmt.runtime(e.runtime), jf == nil ? nil : "On Jellyfin"].compactMap { $0 }.joined(separator: " · "))
+                Text([e.air_day.flatMap { HADate.parse($0) }?.formatted(date: .abbreviated, time: .omitted), Fmt.runtime(e.runtime), jf == nil ? nil : "On Jellyfin", jf.flatMap { TrackSummary([$0]).short }].compactMap { $0 }.joined(separator: " · "))
                     .font(.xCaption).foregroundStyle(.secondary)
                 if let o = e.overview { Text(o).font(.xCallout).lineLimit(3).foregroundStyle(.secondary) }
             }

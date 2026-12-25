@@ -2,19 +2,15 @@ import SwiftUI
 
 /// The media browser: Continue watching and Next up from Jellyfin (they play right away), then the HolyArrs library.
 struct LibraryView: View {
+    @Environment(\.openEpisodeShow) private var openEpisodeShow
     @Environment(AppModel.self) private var app
 
-    enum Kind: String, CaseIterable, Identifiable {
-        case movies, shows
-        var id: String { rawValue }
-        var label: String { self == .movies ? "Movies" : "Shows" }
-    }
     enum Sort: String, CaseIterable, Identifiable {
         case added = "Recently added", name = "Name", year = "Year"
         var id: String { rawValue }
     }
 
-    @State private var kind: Kind = .movies
+    @State private var kind: MediaFilter = .movies
     @State private var sort: Sort = .added
     @State private var filter = ""
     @State private var titles: Loadable<[LibraryTitle]> = .loading
@@ -54,7 +50,8 @@ struct LibraryView: View {
                     ErrorView(message: m) { await loadTitles() }.frame(minHeight: 300)
                 case let .loaded(all):
                     let shown = visible(all)
-                    Text("\(shown.count) \(kind.label.lowercased())").font(.xCaption).foregroundStyle(.secondary).padding(.horizontal, Metrics.gutter)
+                    let noun = shown.count == 1 ? String(kind.rawValue.dropLast()) : kind.rawValue
+                    Text("\(shown.count) \(noun)").font(.xCaption).foregroundStyle(.secondary).padding(.horizontal, Metrics.gutter)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: Metrics.posterWidth), spacing: Metrics.cardSpacing, alignment: .top)], spacing: Metrics.cardSpacing) {
                         ForEach(shown) { t in
                             PosterCard(title: t.name ?? "", subtitle: subtitle(t), image: t.poster ?? app.posterFallback(kind: t.kind, tmdb: t.ids?.tmdb?.value, titleID: t.id) ?? t.backdrop, route: .libraryTitle(t.id),
@@ -83,11 +80,8 @@ struct LibraryView: View {
     private var controls: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 20) {
-                Picker("Kind", selection: $kind) {
-                    ForEach(Kind.allCases) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 420)
+                MediaFilterPicker(selection: $kind, includesAll: false)
+                    .frame(maxWidth: 420)
                 Picker("Sort", selection: $sort) {
                     ForEach(Sort.allCases) { Text($0.rawValue).tag($0) }
                 }
@@ -147,8 +141,8 @@ struct LibraryView: View {
         guard let j = app.jellyfinClient else { return }
         do {
             let fresh = (try? await j.item(it.Id)) ?? it
-            if await OfflineHooks.playIfDownloaded(fresh, resume: resume) { return }
-            try await Player.play(fresh, client: j, from: resume ? fresh.resumeSeconds : nil)
+            if await OfflineHooks.playIfDownloaded(fresh, resume: resume, openShow: openEpisodeShow) { return }
+            try await Player.play(fresh, client: j, from: resume ? fresh.resumeSeconds : nil, openShow: openEpisodeShow)
         } catch {
             actionError = "Could not start playback: \(error.localizedDescription)"
         }
@@ -188,6 +182,7 @@ struct PlayShelf: View {
                     .clipShape(RoundedRectangle(cornerRadius: Metrics.corner, style: .continuous))
                 }
                 .cardButton()
+                .accessibilityLabel("Play \(it.isEpisode ? [it.SeriesName, it.displayTitle].compactMap { $0 }.joined(separator: ", ") : it.displayTitle)")
                 VStack(alignment: .leading, spacing: 2) {
                     Text(it.isEpisode ? (it.SeriesName ?? "") : (it.Name ?? "")).font(.xCallout.weight(.medium)).lineLimit(1)
                     Text(it.isEpisode ? it.displayTitle : (it.ProductionYear.map(String.init) ?? "")).font(.xCaption).foregroundStyle(.secondary).lineLimit(1)

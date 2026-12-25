@@ -1,6 +1,37 @@
 import AVKit
 import SwiftUI
 import UIKit
+import VideoToolbox
+
+/// Which player shows a video.
+nonisolated enum PlayerEngine {
+    /// Apple's player.
+    case native
+    /// mpv, for what Apple's player cannot open.
+    case mpv
+
+    #if os(visionOS)
+    static let hasMPV = false
+    #else
+    static let hasMPV = true
+    #endif
+
+    /// Apple's player when it can open the file, or when the server only has to repackage plain H.264 or HEVC video.
+    /// Jellyfin would convert HDR and Dolby Vision in an MKV to SDR for it, so those go to mpv, like the odd codecs.
+    static func best(for src: JFPlaybackInfo.Source) -> PlayerEngine {
+        guard hasMPV else { return .native }
+        if src.SupportsDirectPlay == true { return .native }
+        guard let v = src.MediaStreams?.first(where: { $0.Type == "Video" }) else { return .native }
+        let bits = v.BitDepth ?? 8
+        switch v.Codec?.lowercased() {
+        case "h264": return bits <= 8 && v.IsInterlaced != true ? .native : .mpv
+        case "hevc": return bits <= 10 && v.VideoRange != "HDR" && v.IsInterlaced != true ? .native : .mpv
+        // Without a hardware decoder AV1 stutters in 4K, so the server converts it.
+        case "av1": return VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1) ? .mpv : .native
+        default: return .mpv
+        }
+    }
+}
 
 /// Presents AVPlayerViewController from UIKit: full-window on visionOS (with docking in environments) and the
 /// standard player on tvOS. Jellyfin sessions report start, progress and stop so resume works across apps, and
@@ -21,8 +52,36 @@ enum Player {
     }
 
     /// Plays a Jellyfin item, starting at `from` seconds.
-    static func play(_ item: JFItem, client: JellyfinClient, from start: Double?) async throws {
-        let (avItem, info) = try await makeItem(item, client: client)
+    static func play(_ item: JFItem, client: JellyfinClient, from start: Double?, openShow: @escaping (String) -> Void) async throws {
+        var back: (() -> Void)?
+        #if os(visionOS) || os(tvOS)
+        if item.isEpisode, let seriesID = item.SeriesId { back = { openShow(seriesID) } }
+        #endif
+        try await open(item, client: client, from: start, engine: nil, returnToShow: back)
+    }
+
+    /// Closes one player and opens another for `item`: the first could not play it, or the next episode needs the other one.
+    static func replace(_ old: UIViewController, with item: JFItem, client: JellyfinClient, from start: Double?, engine: PlayerEngine?, returnToShow: (() -> Void)?) {
+        old.dismiss(animated: false) {
+            Task {
+                do { try await open(item, client: client, from: start, engine: engine, returnToShow: returnToShow) }
+                catch { returnToShow?() }
+            }
+        }
+    }
+
+    /// `engine` is set when the other player already failed, so the two never take turns for ever.
+    private static func open(_ item: JFItem, client: JellyfinClient, from start: Double?, engine: PlayerEngine?, returnToShow: (() -> Void)?) async throws {
+        let info = try await client.playback(itemID: item.Id, engine: engine)
+        #if !os(visionOS)
+        if info.engine == .mpv {
+            let vc = MPVPlayerViewController(model: MPVPlayback(item: item, stream: info, client: client, from: start, mayFallBack: engine == nil))
+            vc.returnToShow = returnToShow
+            present(vc)
+            return
+        }
+        #endif
+        let avItem = makeItem(item, info)
         let player = AVPlayer(playerItem: avItem)
         if let start, start > 5 {
             await player.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 2, preferredTimescale: 600))
@@ -30,18 +89,20 @@ enum Player {
         let vc = PlayerViewController()
         vc.player = player
         vc.client = client
+        vc.startSeconds = start
+        vc.returnToShow = returnToShow
+        vc.mayFallBack = engine == nil && PlayerEngine.hasMPV
         vc.attach(item: item, avItem: avItem, info: info)
         present(vc)
     }
 
-    typealias StreamInfo = (url: URL, mediaSourceID: String, playSessionID: String, method: String)
+    typealias StreamInfo = (url: URL, mediaSourceID: String, playSessionID: String, method: String, engine: PlayerEngine)
 
-    static func makeItem(_ item: JFItem, client: JellyfinClient) async throws -> (AVPlayerItem, StreamInfo) {
-        let p = try await client.playbackURL(itemID: item.Id)
+    static func makeItem(_ item: JFItem, _ p: StreamInfo) -> AVPlayerItem {
         let avItem = AVPlayerItem(url: p.url)
         avItem.externalMetadata = metadata(title: item.isEpisode ? (item.SeriesName ?? item.Name ?? "") : (item.Name ?? ""),
                                            subtitle: item.isEpisode ? item.displayTitle : item.ProductionYear.map(String.init))
-        return (avItem, p)
+        return avItem
     }
 
     static func metadata(title: String, subtitle: String?) -> [AVMetadataItem] {
@@ -57,7 +118,7 @@ enum Player {
         return out
     }
 
-    private static func present(_ vc: PlayerViewController) {
+    private static func present(_ vc: UIViewController) {
         #if os(visionOS) || os(iOS)
         vc.modalPresentationStyle = .fullScreen
         #endif
@@ -68,8 +129,10 @@ enum Player {
         #endif
         guard let top = topViewController() else { return }
         top.present(vc, animated: true) {
-            vc.player?.play()
-            vc.session?.started()
+            if let vc = vc as? PlayerViewController {
+                vc.player?.play()
+                vc.session?.started()
+            }
             #if DEBUG
             if debugAutoClose > 0 {
                 let secs = debugAutoClose
@@ -89,32 +152,98 @@ enum Player {
     }
 }
 
+/// Return to the episode's series through the player's native Back control.
+class EpisodePlayerViewController: AVPlayerViewController {
+    var returnToShow: (() -> Void)?
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isBeingDismissed || presentingViewController == nil {
+            returnToShow?()
+            returnToShow = nil
+        }
+    }
+}
+
 /// The player screen. Owns the Jellyfin session and moves on to the next episode when one ends.
-final class PlayerViewController: AVPlayerViewController {
+final class PlayerViewController: EpisodePlayerViewController {
     var session: JellyfinPlayback?
     var client: JellyfinClient?
+    /// Where this item was asked to start, for the hand-over to mpv.
+    var startSeconds: Double?
+    /// Whether mpv may take over when this player cannot play the file.
+    var mayFallBack = false
     private var current: JFItem?
     private var endObserver: NSObjectProtocol?
+    private var statusObserver: NSKeyValueObservation?
+    private var failObserver: NSObjectProtocol?
+    private var watchdog: Task<Void, Never>?
 
     func attach(item: JFItem, avItem: AVPlayerItem, info: Player.StreamInfo) {
         guard let client, let player else { return }
         current = item
         session = JellyfinPlayback(client: client, itemID: item.Id, mediaSourceID: info.mediaSourceID, playSessionID: info.playSessionID, method: info.method, player: player)
+        watch(avItem)
         if let o = endObserver { NotificationCenter.default.removeObserver(o) }
         endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: avItem, queue: .main) { [weak self] _ in
             Task { @MainActor in await self?.playNext() }
         }
     }
 
+    /// Hands the video to mpv when it fails, or when it still has not started after 20 seconds.
+    private func watch(_ avItem: AVPlayerItem) {
+        stopWatching()
+        guard mayFallBack else { return }
+        statusObserver = avItem.observe(\.status, options: [.new]) { [weak self] i, _ in
+            guard i.status == .failed else { return }
+            Task { @MainActor in self?.fallBack() }
+        }
+        failObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: avItem, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.fallBack() }
+        }
+        watchdog = Task { [weak self, weak avItem] in
+            do { try await Task.sleep(for: .seconds(20)) } catch { return }
+            if avItem?.status != .readyToPlay { self?.fallBack() }
+        }
+    }
+
+    private func stopWatching() {
+        statusObserver = nil
+        if let o = failObserver { NotificationCenter.default.removeObserver(o) }
+        failObserver = nil
+        watchdog?.cancel()
+        watchdog = nil
+    }
+
+    private func fallBack() {
+        guard mayFallBack, let client, let current, !isBeingDismissed else { return }
+        mayFallBack = false
+        stopWatching()
+        let now = player?.currentTime().seconds ?? 0
+        let back = returnToShow
+        returnToShow = nil
+        Player.replace(self, with: current, client: client, from: now.isFinite && now > 5 ? now : startSeconds, engine: .mpv, returnToShow: back)
+    }
+
     /// Autoplay: the episode ended, so start the next one in the same player.
     private func playNext() async {
         guard let client, let current, current.isEpisode,
               UserDefaults.standard.object(forKey: "autoplayNext") as? Bool ?? true,
-              let next = await client.nextEpisode(after: current) else { return }
+              let next = await client.nextEpisode(after: current), self.current?.Id == current.Id, !isBeingDismissed else { return }
         session?.stop()
         session = nil
         do {
-            let (avItem, info) = try await Player.makeItem(next, client: client)
+            let info = try await client.playback(itemID: next.Id, engine: nil)
+            guard self.current?.Id == current.Id, !isBeingDismissed else { return }
+            if info.engine == .mpv {
+                let back = returnToShow
+                returnToShow = nil
+                Player.replace(self, with: next, client: client, from: nil, engine: nil, returnToShow: back)
+                return
+            }
+            let avItem = Player.makeItem(next, info)
+            mayFallBack = PlayerEngine.hasMPV
+            startSeconds = nil
             player?.replaceCurrentItem(with: avItem)
             attach(item: next, avItem: avItem, info: info)
             player?.play()
@@ -127,6 +256,8 @@ final class PlayerViewController: AVPlayerViewController {
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         if isBeingDismissed || presentingViewController == nil {
+            current = nil
+            stopWatching()
             if let o = endObserver { NotificationCenter.default.removeObserver(o) }
             endObserver = nil
             // Report the stop (with the position) first, then detach the stream so AVPlayer cannot
@@ -146,25 +277,34 @@ final class JellyfinPlayback {
     let mediaSourceID: String
     let playSessionID: String
     let method: String
-    weak var player: AVPlayer?
+    /// Seconds played, and whether the player is paused.
+    private let clock: () -> (seconds: Double, paused: Bool)
+    private weak var player: AVPlayer?
     private var timer: Timer?
     private var rateObserver: NSKeyValueObservation?
     private var stopped = false
 
-    init(client: JellyfinClient, itemID: String, mediaSourceID: String, playSessionID: String, method: String, player: AVPlayer) {
+    convenience init(client: JellyfinClient, itemID: String, mediaSourceID: String, playSessionID: String, method: String, player: AVPlayer) {
+        self.init(client: client, itemID: itemID, mediaSourceID: mediaSourceID, playSessionID: playSessionID, method: method) { [weak player] in
+            (player?.currentTime().seconds ?? 0, (player?.rate ?? 0) == 0)
+        }
+        self.player = player
+    }
+
+    init(client: JellyfinClient, itemID: String, mediaSourceID: String, playSessionID: String, method: String, clock: @escaping () -> (seconds: Double, paused: Bool)) {
         self.client = client
         self.itemID = itemID
         self.mediaSourceID = mediaSourceID
         self.playSessionID = playSessionID
         self.method = method
-        self.player = player
+        self.clock = clock
     }
 
     private func report() -> PlaybackReport {
-        let secs = player?.currentTime().seconds ?? 0
+        let (secs, paused) = clock()
         return PlaybackReport(ItemId: itemID, MediaSourceId: mediaSourceID, PlaySessionId: playSessionID,
                               PositionTicks: Int64((secs.isFinite ? secs : 0) * 10_000_000),
-                              IsPaused: (player?.rate ?? 0) == 0, PlayMethod: method)
+                              IsPaused: paused, PlayMethod: method)
     }
 
     func started() {

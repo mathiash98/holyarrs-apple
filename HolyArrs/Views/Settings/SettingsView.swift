@@ -10,10 +10,13 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            Section("Account") {
+                LabeledContent("Signed in as", value: app.me?.name ?? "")
+                Button("Sign out", role: .destructive) { confirmSignOut = true }
+            }
             Section("Server") {
                 LabeledContent("Address", value: app.serverURL)
                 LabeledContent("HolyArrs version", value: app.serverVersion ?? "…")
-                LabeledContent("Signed in as", value: app.me?.name ?? "")
                 LabeledContent("Role", value: (app.me?.role ?? "").capitalized)
                 LabeledContent("Signed in with", value: signedInWith)
                 if app.readOnly {
@@ -44,9 +47,6 @@ struct SettingsView: View {
                 LabeledContent("Device", value: "Apple TV")
                 #endif
             }
-            Section {
-                Button("Sign out", role: .destructive) { confirmSignOut = true }
-            }
         }
         .confirmationDialog("Sign out of HolyArrs?", isPresented: $confirmSignOut, titleVisibility: .visible) {
             Button("Sign out", role: .destructive) { Task { await app.signOut() } }
@@ -57,7 +57,7 @@ struct SettingsView: View {
 
     private var signedInWith: String {
         switch app.client?.credential {
-        case .apiKey: "API key"
+        case .apiKey: app.client?.usingAppSignIn == true ? "App sign-in" : "API key"
         case .session: app.me?.auth_method?.isEmpty == false ? (app.me?.auth_method ?? "").capitalized : "Password"
         case nil: ""
         }

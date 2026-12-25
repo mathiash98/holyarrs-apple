@@ -8,7 +8,7 @@ struct AmbientBackground: View {
         ZStack {
             Color(red: 0.035, green: 0.035, blue: 0.045)
             if let a = app.ambient {
-                RemoteImage(path: a)
+                RemoteImage(path: a, sharp: false)
                     .blur(radius: 90)
                     .saturation(1.3)
                     .opacity(0.55)

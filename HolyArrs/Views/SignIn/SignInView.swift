@@ -254,21 +254,12 @@ struct SignInView: View {
             step = .twoFactor
             return (false, ())
         }
-        guard let cookie = sessionCookie(resp, url: c.url(path)) else {
+        guard let cookie = APIClient.sessionCookie(in: resp) else {
             throw APIError.transport("Signed in, but the server sent no session cookie.")
         }
         c.csrf = answer.csrf ?? ""
         try await app.signedIn(client: c, credential: .session(cookie))
         return (true, ())
-    }
-
-    private func sessionCookie(_ resp: HTTPURLResponse, url: URL?) -> String? {
-        guard let url else { return nil }
-        let fields = resp.allHeaderFields.reduce(into: [String: String]()) { d, kv in
-            if let k = kv.key as? String, let v = kv.value as? String { d[k] = v }
-        }
-        return HTTPCookie.cookies(withResponseHeaderFields: fields, for: url)
-            .first { $0.name == "holyarrs_session" }?.value
     }
 
     private func useKey() async {

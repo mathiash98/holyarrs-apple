@@ -8,6 +8,8 @@ struct OfflineLibraryView: View {
     /// True when the app started without reaching HolyArrs (shows the reconnect banner).
     var offline = false
 
+    @Environment(\.openEpisodeShow) private var openEpisodeShow
+    @State private var page = ScrollPosition(edge: .top)
     @AppStorage(OfflineQuality.storageKey) private var quality: OfflineQuality = .high
     @State private var confirmDeleteAll = false
     @State private var confirmWatched = false
@@ -16,7 +18,7 @@ struct OfflineLibraryView: View {
     private var store: OfflineStore { .shared }
 
     var body: some View {
-        PageScrollView {
+        PageScrollView(position: $page) {
             VStack(alignment: .leading, spacing: Metrics.rowSpacing) {
                 VStack(alignment: .leading, spacing: 4) {
                     PageHeading(text: "Offline")
@@ -48,8 +50,10 @@ struct OfflineLibraryView: View {
 
                 ForEach(showGroups, id: \.id) { g in
                     OfflineShowSection(show: g.show, episodes: g.episodes, play: play)
+                        .id(g.id)
                 }
             }
+            .scrollTargetLayout()
             .padding(.vertical, 20)
         }
         .onAppear { store.refreshFreeSpace() }
@@ -142,7 +146,10 @@ struct OfflineLibraryView: View {
     }
 
     private func play(_ rec: OfflineItem, _ fromStart: Bool) {
-        if let e = OfflinePlayback.play(rec, from: fromStart ? nil : rec.resumeSeconds) { actionError = e }
+        actionError = OfflinePlayback.play(rec, from: fromStart ? nil : rec.resumeSeconds) { seriesID in
+            if offline { page.scrollTo(id: seriesID, anchor: .top) }
+            else { openEpisodeShow(seriesID) }
+        }
     }
 }
 

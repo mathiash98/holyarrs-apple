@@ -16,7 +16,7 @@ struct HolyArrsApp: App {
                 .tint(Color(red: 0.95, green: 0.23, blue: 0.18))
                 .task {
                     OfflineHooks.attach(app)
-                    await app.start()
+                    if app.phase == .starting { await app.start() } // closing a full-screen player runs this task again
                 }
         }
         #if os(visionOS)
@@ -61,6 +61,12 @@ struct MainTabs: View {
 
     var body: some View {
         TabView(selection: $tab) {
+            #if os(tvOS)
+            // First and as an icon: the bar has room for about six tabs, and the last ones scroll out of sight.
+            Tab(value: AppTab.settings) { stack { SettingsView() } } label: {
+                Image(systemName: "person.crop.circle").accessibilityLabel("Settings and sign out")
+            }
+            #endif
             Tab("Home", systemImage: "house", value: AppTab.home) { stack { HomeView() } }
             Tab("Library", systemImage: "film.stack", value: AppTab.library) { stack { LibraryView() } }
             Tab("Explore", systemImage: "sparkles.tv", value: AppTab.explore) { stack { ExploreView() } }
@@ -70,7 +76,9 @@ struct MainTabs: View {
                 Tab("Downloads", systemImage: "arrow.down.circle", value: AppTab.downloads) { stack { DownloadsView() } }
             }
             Tab("Calendar", systemImage: "calendar", value: AppTab.calendar) { stack { CalendarView() } }
+            #if !os(tvOS)
             Tab("Settings", systemImage: "gearshape", value: AppTab.settings) { stack { SettingsView() } }
+            #endif
         }
         #if os(iOS)
         .tabViewStyle(.sidebarAdaptable)
@@ -95,6 +103,7 @@ struct DebugStack<Root: View>: View {
     var body: some View {
         NavigationStack(path: $path) {
             root.withRoutes()
+                .environment(\.episodeNavigationPath, $path)
         }
         .onAppear {
             if let r = app.debugRoute {

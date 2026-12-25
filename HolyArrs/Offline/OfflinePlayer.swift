@@ -7,19 +7,24 @@ import UIKit
 enum OfflinePlayback {
     /// Plays the downloaded copy of a Jellyfin item when there is one (saves the network and works on a bad
     /// connection). `item` is fresh from the server, so its resume point is used unless one made offline is waiting.
-    static func playIfDownloaded(_ item: JFItem, resume: Bool) async -> Bool {
+    static func playIfDownloaded(_ item: JFItem, resume: Bool, openShow: @escaping (String) -> Void) async -> Bool {
         let store = OfflineStore.shared
         guard var rec = store.item(item.Id), store.localURL(item.Id) != nil else { return false }
         store.adopt(serverItem: item)
         rec = store.item(item.Id) ?? rec
-        return play(rec, from: resume ? rec.resumeSeconds : nil) == nil
+        return play(rec, from: resume ? rec.resumeSeconds : nil, openShow: openShow) == nil
     }
 
     /// Starts a download in the player. Returns an error message when it cannot.
     @discardableResult
-    static func play(_ rec: OfflineItem, from start: Double?) -> String? {
+    static func play(_ rec: OfflineItem, from start: Double?, openShow: @escaping (String) -> Void) -> String? {
         guard let url = OfflineStore.shared.localURL(rec.id) else { return "This download is not on the device any more." }
         let vc = OfflinePlayerViewController()
+        #if os(visionOS)
+        if rec.isEpisode, let seriesID = rec.seriesID {
+            vc.returnToShow = { openShow(seriesID) }
+        }
+        #endif
         vc.load(rec, url: url, from: start)
         #if os(visionOS)
         vc.modalPresentationStyle = .fullScreen
@@ -38,7 +43,7 @@ enum OfflinePlayback {
     }
 }
 
-final class OfflinePlayerViewController: AVPlayerViewController {
+final class OfflinePlayerViewController: EpisodePlayerViewController {
     private var current: OfflineItem?
     private var timer: Timer?
     private var endObserver: NSObjectProtocol?
@@ -121,11 +126,11 @@ enum OfflineHooks {
     }
 
     /// Plays the downloaded copy when there is one; false means stream it as usual.
-    static func playIfDownloaded(_ item: JFItem, resume: Bool) async -> Bool {
+    static func playIfDownloaded(_ item: JFItem, resume: Bool, openShow: @escaping (String) -> Void) async -> Bool {
         #if os(tvOS)
         false
         #else
-        await OfflinePlayback.playIfDownloaded(item, resume: resume)
+        await OfflinePlayback.playIfDownloaded(item, resume: resume, openShow: openShow)
         #endif
     }
 }

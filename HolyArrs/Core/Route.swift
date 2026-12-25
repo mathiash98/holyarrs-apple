@@ -4,6 +4,7 @@ import SwiftUI
 enum Route: Hashable {
     case title(kind: String, tmdb: String)
     case libraryTitle(Int)
+    case jellyfinSeries(String)
     case person(String)
     case genre(type: String, genre: Int, name: String)
     case category(type: String, id: String, name: String)
@@ -33,12 +34,22 @@ enum Route: Hashable {
     #endif
 }
 
+extension EnvironmentValues {
+    @Entry var episodeNavigationPath: Binding<NavigationPath>?
+
+    var openEpisodeShow: @MainActor (String) -> Void {
+        let path = episodeNavigationPath
+        return { id in path?.wrappedValue.append(Route.jellyfinSeries(id)) }
+    }
+}
+
 struct RouteDestinations: ViewModifier {
     func body(content: Content) -> some View {
         content.navigationDestination(for: Route.self) { route in
             switch route {
             case let .title(kind, tmdb): TitleDetailView(source: .tmdb(kind: kind, id: tmdb))
             case let .libraryTitle(id): TitleDetailView(source: .library(id))
+            case let .jellyfinSeries(id): TitleDetailView(source: .jellyfinSeries(id))
             case let .person(id): PersonView(id: id)
             case let .genre(type, genre, name): GenreView(type: type, genre: genre, name: name)
             case let .category(type, id, name): CategoryView(type: type, id: id, name: name)

@@ -12,6 +12,8 @@ struct TrailerPreview: View {
     let tmdb: String?
     @Binding var muted: Bool
     @Binding var playing: Bool
+    /// True until it is clear that no trailer plays (none found, switched off, or it ended).
+    @Binding var waiting: Bool
     /// Set while the billboard is scrolled away (the page moved on to other rows).
     var paused = false
 
@@ -37,7 +39,11 @@ struct TrailerPreview: View {
             }
         }
         .allowsHitTesting(false)
-        .task(id: "\(key)/\(autoplay)") { await start() }
+        .task(id: "\(key)/\(autoplay)") {
+            waiting = true
+            await start()
+            if !Task.isCancelled { waiting = false }
+        }
         .onDisappear { stop() }
         .onChange(of: muted) { _, m in player?.isMuted = m }
         .onChange(of: paused) { _, p in
@@ -84,6 +90,7 @@ struct TrailerPreview: View {
             if q.timeControlStatus == .playing && q.currentTime().seconds > 0.3 { playing = true; break }
             try? await Task.sleep(for: .milliseconds(250))
         }
+        if !playing { waiting = false }
         await follow(q, measure: true)
     }
 

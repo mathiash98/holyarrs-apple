@@ -118,3 +118,57 @@ struct TapThroughButtonStyle: PrimitiveButtonStyle {
             .accessibilityAddTraits(.isButton)
     }
 }
+
+enum MediaFilter: String, CaseIterable {
+    case all, movies, shows
+
+    var label: String { rawValue.capitalized }
+}
+
+/// Separate buttons give each option a gaze target on Vision Pro and a remote focus target on TV.
+struct MediaFilterPicker: View {
+    @Binding var selection: MediaFilter
+    var includesAll = true
+
+    private var options: [MediaFilter] { includesAll ? MediaFilter.allCases : [.movies, .shows] }
+
+    var body: some View {
+        #if os(visionOS) || os(tvOS)
+        HStack(spacing: 12) {
+            ForEach(options, id: \.self) { option in
+                let selected = option == selection
+                Button {
+                    selection = option
+                } label: {
+                    HStack(spacing: 6) {
+                        if selected { Image(systemName: "checkmark") }
+                        Text(option.label)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    #if os(visionOS)
+                    .background(selected ? Color.accentColor : .white.opacity(0.12), in: Capsule())
+                    #endif
+                }
+                #if os(tvOS)
+                .buttonStyle(.bordered)
+                .accessibilityLabel(option.label)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                #else
+                .buttonStyle(TapThroughButtonStyle())
+                .contentShape(.hoverEffect, Capsule())
+                .hoverEffect(.highlight)
+                .accessibilityRepresentation {
+                    Button(option.label) { selection = option }
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+                #endif
+            }
+        }
+        #else
+        Picker("Media type", selection: $selection) {
+            ForEach(options, id: \.self) { Text($0.label).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        #endif
+    }
+}

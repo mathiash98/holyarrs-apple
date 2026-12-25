@@ -2,6 +2,7 @@ import SwiftUI
 
 /// "Play" for a title that is on Jellyfin: the movie, or the show's next episode (resuming where it stopped).
 struct LibraryPlayButton: View {
+    @Environment(\.openEpisodeShow) private var openEpisodeShow
     @Environment(AppModel.self) private var app
     let kind: String?
     let tmdb: String?
@@ -51,7 +52,7 @@ struct LibraryPlayButton: View {
         guard let j = app.jellyfinClient else { return }
         do {
             let fresh = (try? await j.item(t.Id)) ?? t
-            try await Player.play(fresh, client: j, from: fresh.resumeSeconds)
+            try await Player.play(fresh, client: j, from: fresh.resumeSeconds, openShow: openEpisodeShow)
         } catch {
             self.error = error.localizedDescription
         }

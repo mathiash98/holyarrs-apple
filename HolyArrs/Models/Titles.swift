@@ -141,6 +141,23 @@ nonisolated struct LibraryTitle: Codable, Identifiable, Hashable {
     var slots: [Slot]?
     var asks: [Ask]?
     var show: ShowInfo?
+    var keep_up_to_date: Bool?
+
+    /// What can be done about one season of a show in the library. HolyArrs refuses an ask for a season it keeps up to
+    /// date: it already looks for the missing episodes by itself.
+    nonisolated enum SeasonState: Equatable {
+        case canAsk, complete
+        /// Kept up to date, with this many aired episodes still to find.
+        case looking(missing: Int)
+    }
+
+    func seasonState(_ number: Int) -> SeasonState {
+        guard let s = show?.seasons?.first(where: { $0.number == number }) else { return .canAsk }
+        if let have = s.in_library, let all = s.episodes, have > 0, have >= all { return .complete }
+        // Unknown (an older server) counts as not kept, so Ask stays.
+        guard s.keep_up_to_date == true, keep_up_to_date != false else { return .canAsk }
+        return .looking(missing: s.missing ?? 0)
+    }
 
     var poster: String? { artwork?.first }
 
@@ -175,7 +192,7 @@ nonisolated struct LibraryTitle: Codable, Identifiable, Hashable {
 
     var hasFiles: Bool {
         if kind == "show" { return (show?.in_library ?? 0) > 0 }
-        return (slots ?? []).contains { $0.state == "in_library" }
+        return (slots ?? []).contains { $0.state == "in_library" || $0.state == "better_wanted" }
     }
 }
 

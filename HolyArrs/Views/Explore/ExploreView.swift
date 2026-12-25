@@ -4,13 +4,8 @@ import SwiftUI
 struct ExploreView: View {
     @Environment(AppModel.self) private var app
 
-    enum Kind: String, CaseIterable, Identifiable {
-        case all, movies, shows
-        var id: String { rawValue }
-        var label: String { self == .all ? "All" : self == .movies ? "Movies" : "Shows" }
-    }
 
-    @State private var kind: Kind = .all
+    @State private var kind: MediaFilter = .all
     @State private var head: Loadable<ExploreHead> = .loading
     @State private var tail: [ExploreRow] = []
     @State private var tailPage = 0
@@ -32,11 +27,8 @@ struct ExploreView: View {
                     .id(kind)
                 }
                 HStack(spacing: 20) {
-                    Picker("Type", selection: $kind) {
-                        ForEach(Kind.allCases) { Text($0.label).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(maxWidth: 520)
+                    MediaFilterPicker(selection: $kind)
+                        .frame(maxWidth: 520)
                     Spacer()
                     NavigationLink(value: Route.popular) {
                         Label("New & Popular", systemImage: "flame").lineLimit(1).fixedSize().padding(.horizontal, 18).padding(.vertical, 10)

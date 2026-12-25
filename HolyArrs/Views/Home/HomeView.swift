@@ -2,11 +2,12 @@ import SwiftUI
 
 /// The landing page: a big featured billboard, then rows of landscape tiles.
 struct HomeView: View {
+    @Environment(\.openEpisodeShow) private var openEpisodeShow
     @Environment(AppModel.self) private var app
 
     struct Data {
         var home: HomeAnswer
-        /// The top slider: titles in the library mixed with new recommendations from Explore.
+        /// The top slider: the newest titles in the library mixed with what is popular now.
         var slides: [HeroSlide]
         var waiting: [Ask]
         var mine: [Ask]
@@ -17,6 +18,9 @@ struct HomeView: View {
     @State private var state: Loadable<Data> = .loading
     @State private var resume: [JFItem] = []
     @State private var nextUp: [JFItem] = []
+    @State private var latest: [JFItem] = []
+    @State private var loadedAt = Date.distantPast
+    @Environment(\.scenePhase) private var scenePhase
     @State private var actionError: String?
     @State private var page = ScrollPosition(edge: .top)
     /// The billboard is on screen (the trailer pauses once the page scrolls on to other rows).
@@ -30,6 +34,7 @@ struct HomeView: View {
                     ActionErrorBanner(message: $actionError)
                     if let j = app.jellyfinClient {
                         jellyfinRow("Continue Watching", resume, client: j)
+                        jellyfinRow("Latest Episodes", latest, client: j)
                         jellyfinRow("Next Up", nextUp, client: j)
                     }
                     homeTiles("New in your library", d.home.arrived)
@@ -78,7 +83,13 @@ struct HomeView: View {
             }
         }
         #endif
-        .task { if state.value == nil { await load() } }
+        // Again when it is shown after a while: the app stays open for days on a TV.
+        .task(id: scenePhase) {
+            guard scenePhase == .active, state.value == nil || Date().timeIntervalSince(loadedAt) > 600 else { return }
+            let again = state.value != nil
+            await load()
+            if again { await loadJellyfin() }
+        }
         .task(id: app.jellyfin?.userID) { await loadJellyfin() }
     }
 
@@ -148,26 +159,22 @@ struct HomeView: View {
                 waiting = (try? await c.get("/asks?state=asked&limit=30", as: AsksAnswer.self))?.asks ?? []
             }
             let h = try await home
-            let slides = await heroSlides(home: h, explore: await explore, client: c)
+            let slides = await heroSlides(home: h, trending: await trending, explore: await explore, client: c)
             let m = await mine
             state = .loaded(Data(home: h, slides: slides, waiting: waiting,
                                  mine: (m?.asks ?? []).filter { $0.state != "available" },
                                  trending: await trending, messages: await messages))
+            loadedAt = Date()
         } catch is CancellationError {
         } catch {
             if state.value == nil { state = .failed(error.localizedDescription) }
         }
     }
 
-    /// Up to six recent arrivals and new seasons (with art and a logo, shuffled each visit) alternating with up
-    /// to six recommendations from Explore that are not in the library yet; movies and shows mixed.
-    private func heroSlides(home h: HomeAnswer, explore: ExploreHead?, client c: APIClient) async -> [HeroSlide] {
-        let pool = ((h.arrived ?? []) + (h.new_seasons ?? [])).filter { $0.backdrop != nil && $0.logo != nil }
-        var seenLib = Set<Int>()
-        let unique = pool.shuffled().filter { $0.title_id.map { seenLib.insert($0).inserted } ?? true }
-        var picks = Array((unique.filter { $0.kind != "show" }.prefix(3) + unique.filter { $0.kind == "show" }.prefix(3)))
-        if picks.count < 6 { picks += unique.filter { p in !picks.contains { $0.id == p.id } }.prefix(6 - picks.count) }
-        if picks.isEmpty, let f = h.arrived?.first ?? h.soon?.first { picks = [f] }
+    /// The top row: the newest arrivals in the library taking turns with what is most popular now (in the library or not).
+    private func heroSlides(home h: HomeAnswer, trending: DiscoverAnswer?, explore: ExploreHead?, client c: APIClient) async -> [HeroSlide] {
+        let recent = (h.arrived ?? []).filter { $0.kind != "artist" && $0.backdrop != nil }
+        let picks = Array((recent.isEmpty ? h.new_seasons ?? h.soon ?? [] : recent).prefix(7))
         var titles: [Int: LibraryTitle] = [:]
         await withTaskGroup(of: (Int, LibraryTitle?).self) { g in
             for p in picks { if let id = p.title_id { g.addTask { (id, try? await c.get("/titles/\(id)", as: LibraryTitle.self)) } } }
@@ -186,31 +193,39 @@ struct HomeView: View {
                 overview: t?.overview, route: f.route),
                 inLibrary: true, kind: f.kind, tmdb: tmdb, titleID: f.title_id, name: f.name ?? "", route: f.route)
         }
-        let candidates = (explore?.hero ?? []) + (explore?.head ?? []).flatMap { $0.items ?? [] }
-        let fresh: [HeroSlide] = HeroSlide.mix(candidates.filter { $0.in_library != true && $0.title_id == nil }, limit: 6)
-            .map { HeroSlide(item: $0) }
-        // Alternate: library, new, library, new…
+        let shown = Set(library.compactMap(\.titleID))
+        var seen = Set(library.compactMap { l in l.tmdb.map { "\(l.kind ?? ""):\($0)" } })
+        // Most popular first; Explore's picks fill up when the trending list is short.
+        let popular: [HeroSlide] = ((trending?.items ?? []) + (explore?.hero ?? []) + (explore?.head ?? []).flatMap { $0.items ?? [] })
+            .filter { m in
+                (m.backdrop ?? m.card_art) != nil && !HeroSlide.looksLikeSpam(m.displayName) && !(m.title_id.map(shown.contains) ?? false)
+                    && seen.insert("\(m.kind ?? ""):\(m.tmdbID ?? m.displayName)").inserted
+            }
+            .prefix(7).map { HeroSlide(item: $0, headline: "Popular now") }
+        // Alternate: newest, popular, newest, popular…
         var out: [HeroSlide] = []
-        for i in 0 ..< max(library.count, fresh.count) {
+        for i in 0 ..< max(library.count, popular.count) {
             if i < library.count { out.append(library[i]) }
-            if i < fresh.count { out.append(fresh[i]) }
+            if i < popular.count { out.append(popular[i]) }
         }
         return out
     }
 
     private func loadJellyfin() async {
-        guard let j = app.jellyfinClient else { resume = []; nextUp = []; return }
+        guard let j = app.jellyfinClient else { resume = []; nextUp = []; latest = []; return }
         async let r = try? j.resume()
         async let n = try? j.nextUp()
+        async let l = try? j.latestEpisodes()
         resume = await r ?? []
         nextUp = await n ?? []
+        latest = await l ?? []
     }
 
     private func play(_ it: JFItem) async {
         guard let j = app.jellyfinClient else { return }
         do {
             let fresh = (try? await j.item(it.Id)) ?? it
-            try await Player.play(fresh, client: j, from: fresh.resumeSeconds)
+            try await Player.play(fresh, client: j, from: fresh.resumeSeconds, openShow: openEpisodeShow)
         } catch {
             actionError = "Could not start playback: \(error.localizedDescription)"
         }

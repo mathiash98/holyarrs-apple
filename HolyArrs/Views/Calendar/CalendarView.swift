@@ -10,7 +10,7 @@ struct CalendarView: View {
     }
 
     @State private var range: Range = .month
-    @State private var titles = "all"
+    @State private var titles: MediaFilter = .all
     @State private var state: Loadable<CalendarAnswer> = .loading
 
     var body: some View {
@@ -25,13 +25,8 @@ struct CalendarView: View {
                     #else
                     .pickerStyle(.menu)
                     #endif
-                    Picker("Show", selection: $titles) {
-                        Text("All").tag("all")
-                        Text("Movies").tag("movies")
-                        Text("Shows").tag("shows")
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(maxWidth: 480)
+                    MediaFilterPicker(selection: $titles)
+                        .frame(maxWidth: 480)
                     Spacer()
                 }
                 .padding(.horizontal, Metrics.gutter)
@@ -102,7 +97,7 @@ struct CalendarView: View {
         case .past: (cal.date(byAdding: .day, value: -14, to: now)!, now)
         }
         do {
-            state = .loaded(try await c.get("/calendar?from=\(HADate.ymd(from))&to=\(HADate.ymd(to))&titles=\(titles)"))
+            state = .loaded(try await c.get("/calendar?from=\(HADate.ymd(from))&to=\(HADate.ymd(to))&titles=\(titles.rawValue)"))
         } catch is CancellationError {
         } catch {
             state = .failed(error.localizedDescription)

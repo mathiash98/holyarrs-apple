@@ -115,6 +115,8 @@ nonisolated struct Me: Codable, Equatable {
 
 nonisolated struct LoginBody: Encodable { var name: String; var password: String }
 nonisolated struct TwoFactorBody: Encodable { var ticket: String; var code: String }
+nonisolated struct AppTokenBody: Encodable { var device: String }
+nonisolated struct AppTokenAnswer: Decodable { var id: Int; var token: String }
 nonisolated struct LoginAnswer: Codable {
     var name: String?
     var csrf: String?

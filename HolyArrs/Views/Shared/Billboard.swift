@@ -8,6 +8,8 @@ struct BillboardContent {
     var name: String
     var logo: String?
     var backdrop: String?
+    /// A picture that is probably loaded already (the clicked card's), shown until the backdrop is there.
+    var standIn: String?
     var tagline: String?
     /// A bold line above the overview, such as "New movie" or "New episodes".
     var headline: String?
@@ -42,18 +44,23 @@ struct Billboard<Actions: View>: View {
     @State private var muted = UserDefaults.standard.bool(forKey: "previewsMuted")
     @State private var playing = false
     @State private var zoom = false
+    /// The half-dark shade over the picture: there while a trailer may start or plays, gone once only the picture is left.
+    @State private var shaded = true
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            RemoteImage(path: content.backdrop)
+            if let s = content.standIn { RemoteImage(path: s, sharp: false, placeholder: false) }
+            RemoteImage(path: content.backdrop, placeholder: false)
                 .id(content.backdrop)
                 .transition(.opacity.animation(.easeInOut(duration: 0.6)))
                 .scaleEffect(zoom ? 1.08 : 1.0)
                 .animation(.easeInOut(duration: 24).repeatForever(autoreverses: true), value: zoom)
                 .onAppear { zoom = true }
-            TrailerPreview(kind: content.kind, tmdb: content.tmdb, muted: $muted, playing: $playing, paused: trailerPaused)
+            TrailerPreview(kind: content.kind, tmdb: content.tmdb, muted: $muted, playing: $playing, waiting: $shaded, paused: trailerPaused)
             // Fades: dark to the left for text, and down into the page.
-            LinearGradient(colors: [.black.opacity(0.85), .black.opacity(0.35), .clear], startPoint: .leading, endPoint: .trailing)
+            LinearGradient(colors: [.black.opacity(0.5), .black.opacity(0.2), .clear], startPoint: .leading, endPoint: .trailing)
+                .opacity(shaded ? 1 : 0)
+                .animation(.easeInOut(duration: 1.2), value: shaded)
             LinearGradient(colors: [.clear, .clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom)
 
             VStack(alignment: .leading, spacing: 16) {
@@ -245,13 +252,40 @@ struct SecondaryActionStyle: ButtonStyle {
     }
 }
 
+#if os(tvOS)
+/// Translucent grey with white text; white with black text when focused (the system style kept the billboard's white
+/// text on its light focused button, which could not be read).
+struct SecondaryTVStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration) }
+
+    private struct Face: View {
+        let configuration: Configuration
+        @Environment(\.isFocused) private var focused
+        @Environment(\.isEnabled) private var enabled
+
+        var body: some View {
+            configuration.label
+                .font(.xHeadline)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 32).padding(.vertical, 18)
+                .background(focused ? Color.white : Color(white: 0.38).opacity(0.75), in: Capsule())
+                .foregroundStyle(focused ? .black : .white)
+                .opacity(enabled ? 1 : 0.5)
+                .scaleEffect(configuration.isPressed ? 1 : focused ? 1.06 : 1)
+                .animation(.easeOut(duration: 0.15), value: focused)
+        }
+    }
+}
+#endif
+
 extension View {
     /// The secondary actions next to Play (Trailer, More info, Ask, Swiftfin, From start).
     @ViewBuilder
     func secondaryAction() -> some View {
         #if os(tvOS)
         // Neutral like Netflix: translucent grey, white when focused (not the app's red tint).
-        self.buttonStyle(.bordered).tint(nil)
+        self.buttonStyle(SecondaryTVStyle())
         #else
         self.buttonStyle(SecondaryActionStyle())
             .contentShape(.hoverEffect, Capsule())

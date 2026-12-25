@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 
 /// App-wide sign-in state. One instance lives in the environment.
 @Observable
@@ -32,6 +33,18 @@ final class AppModel {
 
     /// The picture behind every page (blurred): the billboard's title, or the focused card on Apple TV.
     var ambient: String?
+    /// The wide picture each card on screen shows, so its title page can open with that instead of an empty banner.
+    @ObservationIgnored private var cardArt: [String: String] = [:]
+
+    func rememberArt(_ picture: String?, kind: String?, tmdb: String?, titleID: Int?) {
+        guard let picture else { return }
+        if let kind, let tmdb { cardArt["\(kind):\(tmdb)"] = picture }
+        if let titleID { cardArt["id:\(titleID)"] = picture }
+    }
+
+    func rememberedArt(kind: String?, tmdb: String?, titleID: Int?) -> String? {
+        titleID.flatMap { cardArt["id:\($0)"] } ?? tmdb.flatMap { t in kind.flatMap { cardArt["\($0):\(t)"] } }
+    }
 
     func start() async {
         #if DEBUG
@@ -49,7 +62,7 @@ final class AppModel {
                     // In memory only; never saved to the Keychain.
                     jellyfin = JellyfinLogin(server: JellyfinAuth.defaultServer, serverID: nil, userID: u, userName: "debug", accessToken: t)
                 }
-                let c = APIClient(baseURL: url, credential: .apiKey(key), readOnly: true)
+                let c = APIClient(baseURL: url, credential: .apiKey(key), readOnly: !(env["HOLYARRS_WRITES"] == "1" && url.host() == "localhost")) // writes only to a mock server
                 if await adopt(c) { return }
                 if !lastFailureRefused { phase = .offline; return }
             }
@@ -61,6 +74,7 @@ final class AppModel {
             return
         }
         let c = APIClient(baseURL: url, credential: saved.credential)
+        keepSaved(saved, for: c)
         // A server that does not answer shows the offline page after a few seconds; the check keeps going.
         let watchdog = Task {
             do { try await Task.sleep(for: .seconds(8)) } catch { return }
@@ -99,6 +113,70 @@ final class AppModel {
         }
     }
 
+    /// The login as it is in the Keychain.
+    private var saved: SavedLogin?
+
+    /// Saves the login, and again each time the client's credential changes.
+    private func keepSaved(_ login: SavedLogin, for c: APIClient) {
+        saved = login
+        Keychain.save(login)
+        c.appToken = login.appToken
+        c.onCredentialChange = { [weak self] credential in
+            guard let self, var s = self.saved else { return }
+            s.credential = credential
+            self.saved = s
+            Keychain.save(s)
+        }
+    }
+
+    /// App sign-ins this device no longer uses, as "id server". Only a full session may remove them, and the
+    /// server allows 20 per person, so they wait here until the next sign-in.
+    private var retiredAppSignIns: [String] {
+        get { UserDefaults.standard.stringArray(forKey: "retiredAppSignIns") ?? [] }
+        set { UserDefaults.standard.set(newValue, forKey: "retiredAppSignIns") }
+    }
+
+    private func retireAppSignIn(_ login: SavedLogin?) {
+        guard let login, let id = login.appTokenID else { return }
+        retiredAppSignIns.append("\(id) \(login.server)")
+    }
+
+    private func removeRetiredAppSignIns(_ c: APIClient) async {
+        for entry in retiredAppSignIns {
+            let p = entry.split(separator: " ", maxSplits: 1).map(String.init)
+            guard p.count == 2, p[1] == c.baseURL.absoluteString else { continue }
+            do { try await c.delete("/auth/app-tokens/\(p[0])") } catch {
+                guard (error as? APIError)?.status == 404 else { continue }
+            }
+            retiredAppSignIns.removeAll { $0 == entry }
+        }
+    }
+
+    private func forgetSaved(_ c: APIClient?) {
+        c?.onCredentialChange = nil
+        saved = nil
+        Keychain.clear()
+    }
+
+    /// Asks for a sign-in of this device's own. The server ends a session after 7 unused days, and always after
+    /// 30 days; an app sign-in lasts until it goes unused for 90. Older servers do not have it: the session is kept.
+    private func askForAppSignIn(_ c: APIClient) async {
+        guard case .session = c.credential, !c.readOnly else { return }
+        await removeRetiredAppSignIns(c)
+        guard let t: AppTokenAnswer = try? await c.post("/auth/app-tokens", body: AppTokenBody(device: UIDevice.current.name))
+        else { return }
+        // Some servers refuse keys on some addresses, so check that this one works here.
+        let check = APIClient(baseURL: c.baseURL, credential: .apiKey(t.token))
+        guard (try? await check.get("/auth/me", as: Me.self)) != nil, var s = saved, client === c else {
+            _ = try? await c.delete("/auth/app-tokens/\(t.id)")
+            return
+        }
+        s.credential = c.credential ?? s.credential
+        s.appToken = t.token
+        s.appTokenID = t.id
+        keepSaved(s, for: c)
+    }
+
     var lastError: String?
     /// Shown on the sign-in page when the server stopped accepting the saved sign-in.
     var signInNotice: String?
@@ -107,7 +185,7 @@ final class AppModel {
     /// The Jellyfin login for playback and the downloads are kept.
     private func signInEnded(_ c: APIClient?) {
         guard phase == .signedIn, let c, client === c, !readOnly else { return }
-        Keychain.clear()
+        forgetSaved(c)
         signInNotice = "Your HolyArrs sign-in has ended. Sign in again to continue."
         client = nil
         me = nil
@@ -124,7 +202,9 @@ final class AppModel {
     func signedIn(client c: APIClient, credential: Credential) async throws {
         c.setCredential(credential)
         guard await adopt(c) else { throw APIError.transport(lastError ?? "Signed in, but /auth/me failed.") }
-        Keychain.save(SavedLogin(server: c.baseURL.absoluteString, credential: credential, name: me?.name))
+        retireAppSignIn(saved ?? Keychain.load())
+        keepSaved(SavedLogin(server: c.baseURL.absoluteString, credential: c.credential ?? credential, name: me?.name), for: c)
+        await askForAppSignIn(c)
     }
 
     func saveJellyfin(_ j: JellyfinLogin) {
@@ -201,9 +281,14 @@ final class AppModel {
 
     func signOut() async {
         if let client, case .session = client.credential, !readOnly {
+            retireAppSignIn(saved)
+            saved?.appTokenID = nil
+            await removeRetiredAppSignIns(client)
             _ = try? await client.post("/auth/logout")
+        } else {
+            retireAppSignIn(saved)
         }
-        Keychain.clear()
+        forgetSaved(client)
         JellyfinStore.clear()
         jellyfin = nil
         jellyfinClientCache = nil

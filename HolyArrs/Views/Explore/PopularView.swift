@@ -3,7 +3,7 @@ import SwiftUI
 /// New & Popular (`/explore/new`): top 10 rows, new on streaming services and the release rail.
 struct PopularView: View {
     @Environment(AppModel.self) private var app
-    @State private var type = "all"
+    @State private var type: MediaFilter = .all
     @State private var state: Loadable<NewAnswer> = .loading
     @State private var extraRows: [ExploreRow] = []
     @State private var page = 0
@@ -13,14 +13,9 @@ struct PopularView: View {
         PageScrollView {
             VStack(alignment: .leading, spacing: Metrics.rowSpacing) {
                 PageHeading(text: "New & Popular")
-                Picker("Type", selection: $type) {
-                    Text("All").tag("all")
-                    Text("Movies").tag("movies")
-                    Text("Shows").tag("shows")
-                }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 520)
-                .padding(.horizontal, Metrics.gutter)
+                MediaFilterPicker(selection: $type)
+                    .frame(maxWidth: 520)
+                    .padding(.horizontal, Metrics.gutter)
 
                 switch state {
                 case .loading: ProgressView().frame(maxWidth: .infinity, minHeight: 300)
@@ -68,7 +63,7 @@ struct PopularView: View {
         extraRows = []
         page = 0
         do {
-            let n: NewAnswer = try await c.get("/explore/new?type=\(type)&page=0")
+            let n: NewAnswer = try await c.get("/explore/new?type=\(type.rawValue)&page=0")
             state = .loaded(n)
             more = n.more ?? false
         } catch is CancellationError {
@@ -80,7 +75,7 @@ struct PopularView: View {
     private func loadMore() async {
         guard let c = app.client else { return }
         let next = page + 1
-        if let n: NewAnswer = try? await c.get("/explore/new?type=\(type)&page=\(next)") {
+        if let n: NewAnswer = try? await c.get("/explore/new?type=\(type.rawValue)&page=\(next)") {
             extraRows += (n.rows ?? []).filter { r in !extraRows.contains { $0.id == r.id } }
             page = next
             more = n.more ?? false

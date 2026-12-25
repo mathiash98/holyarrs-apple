@@ -55,7 +55,20 @@ nonisolated struct AskBody: Encodable {
     var kind: String
     var seasons: [Int]?
     var future_only: Bool?
+    /// A quality line from `/asks/limit`, such as "4k".
+    var quality: String?
 }
+
+/// `/asks/limit`: the qualities this person may ask for.
+nonisolated struct AskLimit: Decodable {
+    nonisolated struct Line: Decodable, Hashable, Identifiable { var id: String; var name: String?; var extra: Bool? }
+    nonisolated struct Lines: Decodable { var movie: [Line]?; var show: [Line]? }
+    var qualities: Lines?
+}
+
+nonisolated struct SearchStarted: Decodable { var job_ids: [Int]? }
+/// `/titles/{id}/search-outcome`: whether the last search came back with nothing to use.
+nonisolated struct SearchOutcome: Decodable { var empty: Bool?; var refused: Bool?; var at: String? }
 
 nonisolated struct TurnDownBody: Encodable { var note: String? }
 nonisolated struct RemoveAsksBody: Encodable { var ids: [Int] }
