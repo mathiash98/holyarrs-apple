@@ -309,15 +309,24 @@ final class AppModel {
         guard let j = jellyfinClient else { return nil }
         let user = j.login.userID
         if tasteCache == nil { tasteCache = TasteStore.load(user) }
-        if let t = tasteCache, !tasteOutdated, Date().timeIntervalSince(t.at) < 6 * 3600 { return t }
+        if let t = tasteCache, !tasteOutdated, t.ratings != nil, Date().timeIntervalSince(t.at) < 6 * 3600 { return t }
         let wait = tasteCache == nil || tasteOutdated
         if tasteTask == nil || tasteOutdated {
             tasteOutdated = false
             tasteRead += 1
             let read = tasteRead
             let seen = Array(seenElsewhere.values)
+            let server = client
             tasteTask = Task {
-                let t = try? await j.taste(seen: seen)
+                struct Titles: Decodable { var titles: [LibraryTitle]? }
+                async let rated: Titles? = try? server?.get("/titles")
+                var t = try? await j.taste(seen: seen)
+                if let all = await rated?.titles {
+                    t?.ratings = Dictionary(all.compactMap { x in
+                        guard let k = x.kind, let id = x.ids?.tmdb?.value, let r = x.weightedRating else { return nil }
+                        return ("\(k):\(id)", r)
+                    }, uniquingKeysWith: { a, _ in a })
+                }
                 guard jellyfin?.userID == user, read == tasteRead else { return nil }
                 if let t { tasteCache = t; TasteStore.save(t, user) }
                 tasteTask = nil
@@ -325,12 +334,37 @@ final class AppModel {
             }
         }
         guard wait, let task = tasteTask else { return tasteCache }
+        await Self.wait(for: { _ = await task.value }, seconds: 4)
+        return tasteCache
+    }
+
+    /// Ratings of titles outside the library, by "kind:tmdb"; kept while the app runs.
+    private(set) var outsideRatings: [String: Double] = [:]
+
+    /// Reads the missing ones, for three seconds at most: late answers are there the next time.
+    func loadOutsideRatings(_ keys: [(kind: String, tmdb: String)]) async {
+        let missing = keys.filter { outsideRatings["\($0.kind):\($0.tmdb)"] == nil }
+        guard let c = client, !missing.isEmpty else { return }
+        await Self.wait(for: {
+            await withTaskGroup(of: (String, Double?).self) { g in
+                for k in missing {
+                    g.addTask {
+                        let m: TitleMeta? = try? await c.get("/metadata/\(k.kind)/\(k.tmdb.q)")
+                        return ("\(k.kind):\(k.tmdb)", FeaturedMix.rating(m?.score, votes: m?.votes))
+                    }
+                }
+                for await (k, r) in g { if let r { self.outsideRatings[k] = r } }
+            }
+        }, seconds: 3)
+    }
+
+    /// Waits for `work`, but not longer than `seconds`; it goes on by itself after that.
+    private static func wait(for work: @escaping @MainActor () async -> Void, seconds: Double) async {
         let done = AsyncStream<Void> { s in
-            Task { _ = await task.value; s.finish() }
-            Task { try? await Task.sleep(for: .seconds(4)); s.finish() }
+            Task { await work(); s.finish() }
+            Task { try? await Task.sleep(for: .seconds(seconds)); s.finish() }
         }
         for await _ in done {}
-        return tasteCache
     }
 
     private func forgetTaste() {

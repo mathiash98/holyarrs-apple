@@ -54,10 +54,23 @@ nonisolated enum FeaturedMix {
     /// By place on the popular list.
     static func popular(place: Int) -> Double { 0.9 / (1 + 0.07 * Double(place)) }
 
+    /// A rating out of 10 (IMDb's when known, else TMDB's), pulled towards the usual 6.6 while few people have voted, so
+    /// a 9.5 from ten votes does not beat an 8.2 from a hundred thousand.
+    static func rating(_ r: Double?, votes: Int?) -> Double? {
+        guard let r, r > 0 else { return nil }
+        let v = Double(votes ?? 150)
+        return (v * r + 150 * 6.6) / (v + 150)
+    }
+
+    /// What the rating does to a score: 0.75 for 5 and below, about 1 for the usual, 1.25 for 8.5 and up.
+    static func liked(_ rating: Double?) -> Double {
+        rating.map { 0.75 + 0.5 * min(1, max(0, ($0 - 5) / 3.5)) } ?? 1
+    }
+
     /// In the library, never watched: by rating, how well its genres fit and how new it is.
     static func forYou(rating: Double?, fit: Double, year: Int?, now: Int) -> Double {
         let good = rating.map { min(1, max(0, ($0 - 5.5) / 3)) } ?? 0.4
-        return (0.4 + 0.35 * good) * newness(year, now: now, floor: 0.35) + 0.15 * fit
+        return (0.3 + 0.5 * good) * newness(year, now: now, floor: 0.35) + 0.15 * fit
     }
 
     /// 1 for this year's titles, down to `floor` for old ones (half way after four years): you have probably seen those.

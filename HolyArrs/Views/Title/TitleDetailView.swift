@@ -208,7 +208,8 @@ struct TitleDetailView: View {
         p.append(m.kind == "show" ? "TV show" : "Movie")
         if let r = Fmt.runtime(m.meta?.runtime_minutes ?? m.meta?.episode_runtime ?? m.lib?.runtime_minutes) { p.append(r) }
         if let r = m.meta?.rating ?? m.lib?.rating, !r.isEmpty { p.append(r) }
-        if let s = m.meta?.score ?? m.lib?.score, s > 0 { p.append(String(format: "★ %.1f", s)) }
+        if let s = m.lib?.imdb_rating, s > 0 { p.append(String(format: "IMDb %.1f", s)) }
+        else if let s = m.meta?.score ?? m.lib?.score, s > 0 { p.append(String(format: "★ %.1f", s)) }
         p += Array((m.meta?.genres?.names ?? m.lib?.genres?.names ?? []).prefix(3))
         return p.joined(separator: " · ")
     }
@@ -282,15 +283,6 @@ struct TitleDetailView: View {
                 .secondaryAction()
                 .disabled(asking || !mayAsk)
             }
-            if m.lib?.hasFiles == true, canSearch || !askableQualities(m).isEmpty {
-                Button {
-                    showQuality = true
-                } label: {
-                    Label("Better quality", systemImage: "arrow.up.circle")
-                }
-                .secondaryAction()
-                .disabled(asking)
-            }
             watchedButton(m)
             if let key = m.meta?.trailerKey {
                 Button {
@@ -299,6 +291,15 @@ struct TitleDetailView: View {
                     Label("Trailer", systemImage: "play.rectangle")
                 }
                 .secondaryAction()
+            }
+            if m.lib?.hasFiles == true, canSearch || !askableQualities(m).isEmpty {
+                Button {
+                    showQuality = true
+                } label: {
+                    Label("Better quality", systemImage: "arrow.up.circle")
+                }
+                .secondaryAction()
+                .disabled(asking)
             }
         }
     }

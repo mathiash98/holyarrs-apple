@@ -321,14 +321,18 @@ struct MPVScreen: View {
     }
 
     #if os(tvOS)
+    /// Hidden means fully hidden: over HDR video even 1% of white can be seen. Only the bar's button itself stays,
+    /// with nothing drawn in it, because a view that is hidden as a whole cannot keep the focus.
     private var controls: some View {
-        VStack(alignment: .leading, spacing: 24) {
+        let shown = model.controlsVisible ? 1.0 : 0
+        return VStack(alignment: .leading, spacing: 24) {
             Spacer()
             HStack(alignment: .bottom) {
                 heading
                 Spacer()
                 if model.player.isPaused { Image(systemName: "pause.fill").font(.title2) }
             }
+            .opacity(shown)
             // The bar keeps the focus while the controls are hidden, so the remote always works.
             Button { model.togglePlay() } label: {
                 VStack(spacing: 10) {
@@ -347,6 +351,8 @@ struct MPVScreen: View {
                     }
                     .font(.caption).monospacedDigit()
                 }
+                .opacity(shown)
+                .contentShape(Rectangle())
             }
             .buttonStyle(BarButtonStyle())
             .focused($barFocused)
@@ -358,16 +364,15 @@ struct MPVScreen: View {
                 }
             }
             .accessibilityLabel("Playback position")
-            trackMenus.disabled(!model.controlsVisible)
+            trackMenus.disabled(!model.controlsVisible).opacity(shown)
         }
         .padding(.horizontal, 80)
         .padding(.bottom, 50)
         .foregroundStyle(.white)
         .background(alignment: .bottom) {
-            LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .top, endPoint: .bottom).frame(height: 480)
+            LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .top, endPoint: .bottom).frame(height: 480).opacity(shown)
         }
         .ignoresSafeArea()
-        .opacity(model.controlsVisible ? 1 : 0.011) // still focusable
     }
 
     private struct BarButtonStyle: ButtonStyle {

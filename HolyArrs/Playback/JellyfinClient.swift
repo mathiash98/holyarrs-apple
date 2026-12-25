@@ -223,7 +223,7 @@ final class JellyfinClient {
     }
 
     func resume(limit: Int = 20) async throws -> [JFItem] {
-        let a: JFItemsAnswer = try await get("/Users/\(login.userID)/Items/Resume?Limit=\(limit)&MediaTypes=Video&Fields=Overview")
+        let a: JFItemsAnswer = try await get("/Users/\(login.userID)/Items/Resume?Limit=\(limit)&MediaTypes=Video&Fields=Overview,ProviderIds")
         return a.Items ?? []
     }
 

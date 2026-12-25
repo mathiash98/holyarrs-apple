@@ -135,6 +135,10 @@ nonisolated struct LibraryTitle: Codable, Identifiable, Hashable {
     var runtime_minutes: Int?
     var rating: String?
     var score: Double?
+    var votes: Int?
+    /// Only when the HolyArrs owner entered an OMDb key.
+    var imdb_rating: Double?
+    var imdb_votes: Int?
     var stage: String?
     var size_bytes: Int64?
     var added_at: String?
@@ -160,6 +164,12 @@ nonisolated struct LibraryTitle: Codable, Identifiable, Hashable {
     }
 
     var poster: String? { artwork?.first }
+
+    /// IMDb's rating when known, else TMDB's.
+    var weightedRating: Double? {
+        if let r = imdb_rating, r > 0 { return FeaturedMix.rating(r, votes: imdb_votes) }
+        return FeaturedMix.rating(score, votes: votes)
+    }
 
     /// The best file's quality, such as "4K · HDR10 · HEVC" (movies).
     var fileQuality: (label: String, detail: String)? {

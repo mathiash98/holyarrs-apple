@@ -25,8 +25,8 @@ struct LibraryView: View {
                 ActionErrorBanner(message: $actionError)
                 OfflineLibraryLink()
                 if let j = app.jellyfinClient {
-                    PlayShelf(title: "Continue watching", items: resume, client: j) { await play($0, resume: true) }
-                    PlayShelf(title: "Next up", items: nextUp, client: j) { await play($0, resume: true) }
+                    JellyfinShelf(title: "Continue watching", items: resume, client: j, play: { it in Task { await play(it, resume: true) } }, marked: { Task { await loadJellyfin() } })
+                    JellyfinShelf(title: "Next up", items: nextUp, client: j, play: { it in Task { await play(it, resume: true) } }, marked: { Task { await loadJellyfin() } })
                 } else {
                     HStack(spacing: 16) {
                         Image(systemName: "play.circle").font(.xTitle)
@@ -145,50 +145,6 @@ struct LibraryView: View {
             try await Player.play(fresh, client: j, from: resume ? fresh.resumeSeconds : nil, openShow: openEpisodeShow)
         } catch {
             actionError = "Could not start playback: \(error.localizedDescription)"
-        }
-    }
-}
-
-/// A row of wide Jellyfin cards that start playback when chosen.
-struct PlayShelf: View {
-    let title: String
-    let items: [JFItem]
-    let client: JellyfinClient
-    let play: (JFItem) async -> Void
-
-    var body: some View {
-        Shelf(title: title, items: items) { it in
-            VStack(alignment: .leading, spacing: 10) {
-                Button {
-                    Task { await play(it) }
-                } label: {
-                    ZStack(alignment: .bottomLeading) {
-                        RemoteImage(path: client.wideImage(it))
-                        LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .center, endPoint: .bottom)
-                        Image(systemName: "play.fill")
-                            .font(.xTitle)
-                            .foregroundStyle(.white.opacity(0.9))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        if let p = it.progress {
-                            GeometryReader { g in
-                                Capsule().fill(.white.opacity(0.3))
-                                    .overlay(alignment: .leading) { Capsule().fill(Color.accentColor).frame(width: g.size.width * p) }
-                            }
-                            .frame(height: 5)
-                            .padding(12)
-                        }
-                    }
-                    .frame(width: Metrics.wideWidth, height: Metrics.wideHeight)
-                    .clipShape(RoundedRectangle(cornerRadius: Metrics.corner, style: .continuous))
-                }
-                .cardButton()
-                .accessibilityLabel("Play \(it.isEpisode ? [it.SeriesName, it.displayTitle].compactMap { $0 }.joined(separator: ", ") : it.displayTitle)")
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(it.isEpisode ? (it.SeriesName ?? "") : (it.Name ?? "")).font(.xCallout.weight(.medium)).lineLimit(1)
-                    Text(it.isEpisode ? it.displayTitle : (it.ProductionYear.map(String.init) ?? "")).font(.xCaption).foregroundStyle(.secondary).lineLimit(1)
-                }
-                .frame(width: Metrics.wideWidth, alignment: .leading)
-            }
         }
     }
 }

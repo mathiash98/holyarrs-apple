@@ -116,14 +116,8 @@ struct HomeView: View {
         }
     }
 
-    @ViewBuilder
     private func jellyfinRow(_ title: String, _ items: [JFItem], client: JellyfinClient) -> some View {
-        Shelf(title: title, items: items, eager: true) { it in
-            TileCard(title: it.isEpisode ? (it.SeriesName ?? "") : (it.Name ?? ""),
-                     line: it.isEpisode ? it.displayTitle : it.ProductionYear.map(String.init),
-                     art: client.wideImage(it), logo: client.logoImage(it), progress: it.progress,
-                     action: { Task { await play(it) } })
-        }
+        JellyfinShelf(title: title, items: items, client: client, play: { it in Task { await play(it) } }, marked: { Task { await loadJellyfin() } })
     }
 
     private func libraryPanel(_ lib: [String: LibraryCount]) -> some View {
@@ -232,12 +226,12 @@ struct HomeView: View {
                 kind: f.kind, tmdb: tmdb, titleID: f.title_id, name: f.name ?? "",
                 logo: f.logo ?? t?.logo, backdrop: f.backdrop ?? t?.backdrop,
                 headline: f.line, rating: t?.rating,
-                meta: [f.year.map(String.init), Fmt.runtime(t?.runtime_minutes), HeroSlide.stars(t?.score),
+                meta: [f.year.map(String.init), Fmt.runtime(t?.runtime_minutes), HeroSlide.stars(t?.imdb_rating ?? t?.score),
                        (t?.genres?.names ?? []).prefix(2).joined(separator: " · ")]
                     .compactMap { $0 }.filter { !$0.isEmpty },
                 overview: t?.overview, route: f.route),
                 inLibrary: true, kind: f.kind, tmdb: tmdb, titleID: f.title_id, name: f.name ?? "", route: f.route),
-                .new, FeaturedMix.new(daysAgo: days(since: f.at)) * (f.kind == "movie" ? FeaturedMix.newness(f.year, now: year, floor: 0.45) : 1),
+                .new, FeaturedMix.new(daysAgo: days(since: f.at)) * (f.kind == "movie" ? FeaturedMix.newness(f.year, now: year, floor: 0.45) : 1) * FeaturedMix.liked(t?.weightedRating),
                 genres: t?.genres?.names ?? [])
         }
 
@@ -248,9 +242,14 @@ struct HomeView: View {
                 (m.backdrop ?? m.card_art) != nil && !HeroSlide.looksLikeSpam(m.displayName)
                     && seen.insert("\(m.kind ?? ""):\(m.tmdbID ?? m.displayName)").inserted
             }
+        await app.loadOutsideRatings(popular.prefix(20).compactMap { m in
+            guard m.title_id == nil, let k = m.kind, k == "movie" || k == "show", let t = m.tmdbID else { return nil }
+            return (k, t)
+        })
         for (n, m) in popular.prefix(40).enumerated() {
+            let key = "\(m.kind ?? ""):\(m.tmdbID ?? "")"
             let have = m.in_library == true || m.title_id != nil, genres = m.genres?.names ?? []
-            let score = FeaturedMix.popular(place: n) * FeaturedMix.newness(m.year, now: year, floor: 0.7) + (have ? 0 : 0.15 * (taste?.library.fit(genres) ?? 0))
+            let score = FeaturedMix.popular(place: n) * FeaturedMix.liked(taste?.ratings?[key] ?? app.outsideRatings[key]) * FeaturedMix.newness(m.year, now: year, floor: 0.7) + (have ? 0 : 0.15 * (taste?.library.fit(genres) ?? 0))
             add(HeroSlide(item: m, headline: "Popular now"), .popular, score, genres: genres, have: have)
         }
 
@@ -258,7 +257,7 @@ struct HomeView: View {
         var unwatched: [String: Taste.Title] = [:]
         if let taste {
             let best = taste.titles.filter { !$0.played && !$0.started && $0.hasArt && !$0.genres.isEmpty }
-                .map { ($0, FeaturedMix.forYou(rating: $0.rating, fit: taste.watched.fit($0.genres), year: $0.year, now: year)) }
+                .map { ($0, FeaturedMix.forYou(rating: $0.key.flatMap { taste.ratings?[$0] } ?? FeaturedMix.rating($0.rating, votes: nil), fit: taste.watched.fit($0.genres), year: $0.year, now: year)) }
                 .sorted { $0.1 > $1.1 }.prefix(40)
             for (t, score) in best {
                 if let k = t.key, app.seenElsewhere[k] != nil { continue }

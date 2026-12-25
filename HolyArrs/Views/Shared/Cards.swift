@@ -339,6 +339,8 @@ struct TileCard: View {
     var progress: Double? = nil
     var route: Route? = nil
     var action: (() -> Void)? = nil
+    /// No status symbol, for rows where every title is on Jellyfin.
+    var plain = false
     var kind: String? = nil
     var tmdb: String? = nil
     var titleID: Int? = nil
@@ -406,7 +408,7 @@ struct TileCard: View {
                 Spacer()
             }
             .padding(10)
-            if let icon = cornerIcon ?? (action == nil ? app.statusIcon(kind: kind, tmdb: tmdb, titleID: titleID, inLibrary: inLibrary, ask: ask) : nil) {
+            if let icon = cornerIcon ?? (action == nil && !plain ? app.statusIcon(kind: kind, tmdb: tmdb, titleID: titleID, inLibrary: inLibrary, ask: ask) : nil) {
                 CornerIcon(name: icon)
             }
             if let progress {
@@ -464,5 +466,46 @@ struct BoundFocus: ViewModifier {
     let id: String?
     func body(content: Content) -> some View {
         if let binding, let id { content.focused(binding, equals: id) } else { content }
+    }
+}
+
+/// A row of things to watch from Jellyfin (Continue Watching, Next Up). A click opens the details, where Play is
+/// already selected. The remote's Play button starts it right away; press and hold for the rest.
+struct JellyfinShelf: View {
+    @Environment(AppModel.self) private var app
+    let title: String
+    let items: [JFItem]
+    let client: JellyfinClient
+    let play: (JFItem) -> Void
+    /// Something was marked as watched, so the rows are to be read again.
+    var marked: () -> Void = {}
+
+    var body: some View {
+        Shelf(title: title, items: items, eager: true) { it in
+            let route = route(it)
+            TileCard(title: it.isEpisode ? (it.SeriesName ?? "") : (it.Name ?? ""),
+                     line: it.isEpisode ? it.displayTitle : it.ProductionYear.map(String.init),
+                     art: client.wideImage(it), logo: client.logoImage(it), progress: it.progress,
+                     route: route, action: route == nil ? { play(it) } : nil, plain: true)
+                #if os(tvOS)
+                .onPlayPauseCommand { play(it) }
+                #endif
+                .contextMenu {
+                    Button { play(it) } label: { Label(it.resumeSeconds == nil ? "Play" : "Resume", systemImage: "play.fill") }
+                    if let route { NavigationLink(value: route) { Label(it.isEpisode ? "Go to show" : "Details", systemImage: "info.circle") } }
+                    Button { Task { await markWatched(it) } } label: { Label("Mark as watched", systemImage: "eye") }
+                }
+        }
+    }
+
+    private func route(_ it: JFItem) -> Route? {
+        if it.isEpisode { return it.SeriesId.map { .jellyfinSeries($0) } }
+        return it.ProviderIds?["Tmdb"].map { .title(kind: "movie", tmdb: $0) }
+    }
+
+    private func markWatched(_ it: JFItem) async {
+        guard (try? await client.setPlayed(it.Id, true)) != nil else { return }
+        app.watchedChanged()
+        marked()
     }
 }

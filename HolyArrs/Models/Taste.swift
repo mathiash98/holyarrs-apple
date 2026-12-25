@@ -74,6 +74,8 @@ nonisolated struct Taste: Codable {
     }
     var at: Date
     var titles: [Title]
+    /// Ratings of library titles from HolyArrs ("movie:350"), few votes already taken into account.
+    var ratings: [String: Double]?
     /// From the viewing history: what is in the library is matched to it.
     var watched: GenreMix
     /// From everything in the library: what is not in it yet is matched to it.
