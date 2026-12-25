@@ -92,6 +92,8 @@ struct RemoteImage: View {
     var sharp = true
     /// False to show nothing, not a grey box, until the picture is there.
     var placeholder = true
+    /// Shown when the picture at `path` cannot be loaded.
+    var fallback: String? = nil
     @Environment(\.displayScale) private var scale
     /// The size step for the shown width (Apple TV only); nil until the width is known.
     @State private var step: Int?
@@ -142,7 +144,8 @@ struct RemoteImage: View {
         guard let client = app.client, let url = client.imageURL(path) else { image = nil; return }
         if let hit = ImageLoader.shared.cached(url) { image = hit; return }
         if let near = ImageLoader.shared.anySize(url) { image = near }
-        let img = await ImageLoader.shared.load(url, client: client)
+        var img = await ImageLoader.shared.load(url, client: client)
+        if img == nil, let other = client.imageURL(fallback) { img = await ImageLoader.shared.load(other, client: client) }
         guard !Task.isCancelled else { return } // the address changed meanwhile: a newer load shows its own picture
         withAnimation(.easeOut(duration: 0.2)) { image = img }
     }

@@ -75,6 +75,7 @@ struct ExploreView: View {
         .ignoresSafeArea(edges: .top)
         // No dark band behind the tab bar while focus is in the page: the trailer runs to the top edge.
         .scrollEdgeEffectHidden(true, for: .top)
+        .scrollTargetBehavior(PinnedTop())
         #endif
         .onScrollGeometryChange(for: Bool.self, of: { $0.contentOffset.y < 300 }) { _, v in heroVisible = v }
         .task(id: kind) { await loadAll() }

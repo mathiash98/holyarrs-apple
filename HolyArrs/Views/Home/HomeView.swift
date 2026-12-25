@@ -37,7 +37,7 @@ struct HomeView: View {
                         jellyfinRow("Latest Episodes", latest, client: j)
                         jellyfinRow("Next Up", nextUp, client: j)
                     }
-                    homeTiles("New in your library", d.home.arrived)
+                    homeTiles("New in your library", d.home.arrived, eager: app.jellyfinClient == nil)
                     if let t = d.trending, let items = t.items, !items.isEmpty {
                         MediaShelf(title: "Trending Now", items: items, style: .tiles)
                     }
@@ -72,6 +72,7 @@ struct HomeView: View {
             .ignoresSafeArea(edges: .top)
             // No dark band behind the tab bar while focus is in the page: the trailer runs to the top edge.
             .scrollEdgeEffectHidden(true, for: .top)
+            .scrollTargetBehavior(PinnedTop())
             #endif
             .onScrollGeometryChange(for: Bool.self, of: { $0.contentOffset.y < 300 }) { _, v in heroVisible = v }
             .refreshable { await load() }
@@ -103,8 +104,8 @@ struct HomeView: View {
     // MARK: Rows
 
     @ViewBuilder
-    private func homeTiles(_ title: String, _ cards: [HomeCard]?) -> some View {
-        Shelf(title: title, items: cards ?? []) { c in
+    private func homeTiles(_ title: String, _ cards: [HomeCard]?, eager: Bool = false) -> some View {
+        Shelf(title: title, items: cards ?? [], eager: eager) { c in
             let key = app.tmdbKey(titleID: c.title_id)
             TileCard(title: c.name ?? "", line: [c.line, c.year.map(String.init)].compactMap { $0 }.joined(separator: " · "),
                      art: c.backdrop ?? c.poster, logo: c.logo, route: c.route,
@@ -114,7 +115,7 @@ struct HomeView: View {
 
     @ViewBuilder
     private func jellyfinRow(_ title: String, _ items: [JFItem], client: JellyfinClient) -> some View {
-        Shelf(title: title, items: items) { it in
+        Shelf(title: title, items: items, eager: true) { it in
             TileCard(title: it.isEpisode ? (it.SeriesName ?? "") : (it.Name ?? ""),
                      line: it.isEpisode ? it.displayTitle : it.ProductionYear.map(String.init),
                      art: client.wideImage(it), logo: client.logoImage(it), progress: it.progress,

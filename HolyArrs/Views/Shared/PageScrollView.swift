@@ -84,6 +84,14 @@ struct PageScrollView<Content: View>: View {
 }
 
 #if os(tvOS)
+/// Keeps the page at the very top while focus is in the Featured row: the system scrolls a focused card towards the
+/// middle of the screen, which pushed the trailer up. Real moves to the rows below go further than this.
+struct PinnedTop: ScrollTargetBehavior {
+    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        if target.rect.minY < context.containerSize.height * 0.3 { target.rect.origin.y = 0 }
+    }
+}
+
 private struct RowFocusSection: ViewModifier {
     let on: Bool
     func body(content: Content) -> some View {

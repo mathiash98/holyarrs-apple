@@ -62,7 +62,7 @@ struct TitleDetailView: View {
                     ActionErrorBanner(message: $actionError)
                     if m.kind != "show" { TracksSection(tracks: m.tracks) }
                     if m.kind == "show" {
-                        SeasonsSection(tmdb: m.tmdb, seasons: seasons(m), library: m.lib?.show?.seasons ?? [], jfEpisodes: m.jfEpisodes, series: m.jf) { ep in
+                        SeasonsSection(tmdb: m.tmdb, seasons: seasons(m), library: m.lib?.show?.seasons ?? [], jfEpisodes: m.jfEpisodes, series: m.jf, poster: m.meta?.poster ?? m.lib?.poster) { ep in
                             Task { await play(ep, resume: true) }
                         }
                     }
@@ -643,6 +643,8 @@ struct SeasonsSection: View {
     var jfEpisodes: [JFItem] = []
     /// The Jellyfin series (saved with downloaded episodes).
     var series: JFItem? = nil
+    /// The show's poster, for episodes without a picture.
+    var poster: String? = nil
     var play: ((JFItem) -> Void)? = nil
     @State private var selected: Int?
     @State private var episodes: [SeasonEpisodes.Episode] = []
@@ -685,7 +687,7 @@ struct SeasonsSection: View {
                         ForEach(rows) { e in
                             let jf = jfEpisodes.first { $0.ParentIndexNumber == selected && $0.IndexNumber == e.number }
                             HStack(spacing: 12) {
-                                EpisodeRow(e: e, jf: jf, play: play)
+                                EpisodeRow(e: e, jf: jf, seasonPoster: seasonPoster, showPoster: poster, play: play)
                                 OfflineEpisodeButton(item: jf, series: series)
                             }
                         }
@@ -711,6 +713,12 @@ struct SeasonsSection: View {
         return p.joined(separator: " · ")
     }
 
+    /// The selected season's poster in Jellyfin (HolyArrs has none for seasons).
+    private var seasonPoster: String? {
+        guard let j = app.jellyfinClient, let id = jfEpisodes.first(where: { $0.ParentIndexNumber == selected && $0.SeasonId != nil })?.SeasonId else { return nil }
+        return j.posterURL(itemID: id)
+    }
+
     private var jellyfinEpisodeRows: [SeasonEpisodes.Episode] {
         jfEpisodes.filter { $0.ParentIndexNumber == selected }.compactMap { item in
             guard let number = item.IndexNumber else { return nil }
@@ -727,8 +735,11 @@ struct SeasonsSection: View {
 }
 
 struct EpisodeRow: View {
+    @Environment(AppModel.self) private var app
     let e: SeasonEpisodes.Episode
     var jf: JFItem? = nil
+    var seasonPoster: String? = nil
+    var showPoster: String? = nil
     var play: ((JFItem) -> Void)? = nil
 
     var body: some View {
@@ -747,10 +758,66 @@ struct EpisodeRow: View {
         }
     }
 
+    // MARK: Picture and facts
+
+    /// The episode's own picture (TMDB's, else Jellyfin's), else the season's or the show's poster.
+    private var still: String? {
+        if let s = e.still, !s.isEmpty { return s }
+        guard let jf, jf.ImageTags?["Primary"] != nil else { return nil }
+        return app.jellyfinClient?.wideImage(jf)
+    }
+
+    @ViewBuilder
+    private var picture: some View {
+        if let still {
+            RemoteImage(path: still)
+        } else if let p = seasonPoster ?? showPoster {
+            // A poster is upright: show all of it, over a blurred copy that fills the wide frame.
+            ZStack {
+                RemoteImage(path: p, sharp: false, fallback: showPoster).blur(radius: 18).opacity(0.6)
+                RemoteImage(path: p, contentMode: .fit, sharp: false, fallback: showPoster)
+            }
+        } else {
+            RemoteImage(path: nil)
+        }
+    }
+
+    private var airDate: Date? { e.air_day.flatMap { HADate.parse($0) } }
+
+    /// Not aired yet: a later day than today, or no day at all while nothing else is known about it.
+    private var upcoming: Bool {
+        guard jf == nil else { return false }
+        guard let d = airDate else { return (e.still ?? "").isEmpty && (e.overview ?? "").isEmpty }
+        return Calendar.current.startOfDay(for: d) > Calendar.current.startOfDay(for: .now)
+    }
+
+    private var airLine: String? {
+        guard let d = airDate else { return upcoming ? "Air date not announced" : nil }
+        let day = d.formatted(date: .abbreviated, time: .omitted)
+        guard upcoming else { return day }
+        let n = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: .now), to: Calendar.current.startOfDay(for: d)).day ?? 0
+        return "Airs \(day)" + (n == 1 ? " (tomorrow)" : n < 60 ? " (in \(n) days)" : "")
+    }
+
+    /// "3. The Letter", or just "Episode 3" while it has no name of its own.
+    private var heading: String {
+        let plain = "Episode \(e.number)"
+        guard let n = e.name, !n.isEmpty, n != plain else { return plain }
+        return "\(e.number). \(n)"
+    }
+
     private var content: some View {
         HStack(alignment: .top, spacing: 20) {
             ZStack(alignment: .bottomLeading) {
-                RemoteImage(path: e.still)
+                picture
+                if upcoming {
+                    Text("Not out yet")
+                        .font(.xCaption2.weight(.bold))
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(.black.opacity(0.75), in: Capsule())
+                        .foregroundStyle(.white)
+                        .padding(8)
+                }
                 if jf != nil {
                     Image(systemName: "play.circle.fill")
                         .font(.xLargeTitle)
@@ -770,12 +837,16 @@ struct EpisodeRow: View {
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
-                    Text("\(e.number). \(e.name ?? "Episode \(e.number)")").font(.xHeadline)
+                    Text(heading).font(.xHeadline)
                     if jf?.UserData?.Played == true { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
                 }
-                Text([e.air_day.flatMap { HADate.parse($0) }?.formatted(date: .abbreviated, time: .omitted), Fmt.runtime(e.runtime), jf == nil ? nil : "On Jellyfin", jf.flatMap { TrackSummary([$0]).short }].compactMap { $0 }.joined(separator: " · "))
+                Text([airLine, Fmt.runtime(e.runtime), jf == nil ? nil : "On Jellyfin", jf.flatMap { TrackSummary([$0]).short }].compactMap { $0 }.joined(separator: " · "))
                     .font(.xCaption).foregroundStyle(.secondary)
-                if let o = e.overview { Text(o).font(.xCallout).lineLimit(3).foregroundStyle(.secondary) }
+                if let o = e.overview, !o.isEmpty {
+                    Text(o).font(.xCallout).lineLimit(3).foregroundStyle(.secondary)
+                } else if upcoming {
+                    Text("No description yet. It usually comes closer to the air date.").font(.xCallout).foregroundStyle(.tertiary)
+                }
             }
             Spacer(minLength: 0)
         }

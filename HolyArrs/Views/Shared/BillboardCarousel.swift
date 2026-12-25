@@ -90,10 +90,12 @@ struct BillboardCarousel: View {
                 if slides.count > 1 {
                     Shelf(title: rowTitle, items: slides) { slide in
                         let i = slides.firstIndex { $0.id == slide.id } ?? 0
-                        TileCard(title: slide.name, line: slide.content.meta.first,
+                        TileCard(title: slide.name, // no line under it: the billboard already shows the year
+                                
                                  art: slide.content.backdrop, logo: slide.content.logo,
                                  badge: i == index ? "Now showing" : nil,
                                  route: slide.route, kind: slide.kind, tmdb: slide.tmdb, titleID: slide.titleID,
+                                 width: tileWidth,
                                  cornerIcon: statusIcon(slide),
                                  focusBinding: $tileFocus, focusID: slide.id)
                     }
@@ -141,10 +143,15 @@ struct BillboardCarousel: View {
     // trailer stays as large as possible. Elsewhere the row starts just under a tall picture.
     #if os(tvOS)
     private var heroHeight: CGFloat { slides.count > 1 ? BillboardMetrics.fullScreen : height }
-    private var overlap: CGFloat { slides.count > 1 ? 350 : 90 }
-    private var textBottom: CGFloat { slides.count > 1 ? 380 : 110 }
+    // The tiles end at the safe area (60 points above the screen's edge) and the next row starts right at it,
+    // so nothing has to scroll while focus is in this row.
+    private var overlap: CGFloat { slides.count > 1 ? 380 : 90 }
+    private var textBottom: CGFloat { slides.count > 1 ? 400 : 110 }
+    /// A little smaller than other tiles, to leave more of the trailer free.
+    private var tileWidth: CGFloat { 360 }
     #else
     private var heroHeight: CGFloat { height }
+    private var tileWidth: CGFloat { Metrics.wideWidth }
     private var overlap: CGFloat { 90 }
     private var textBottom: CGFloat { 110 }
     #endif

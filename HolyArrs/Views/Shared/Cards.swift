@@ -195,6 +195,9 @@ struct Shelf<Item: Identifiable, Card: View>: View {
     let title: String
     var subtitle: String? = nil
     let items: [Item]
+    /// Build all cards at once. For the row right below the screen: a lazy one has no cards yet, so the first press
+    /// down on the remote jumped past it.
+    var eager = false
     @ViewBuilder let card: (Item) -> Card
 
     /// Scroll state for the visionOS arrows (a mouse wheel cannot scroll sideways) and pointer drags.
@@ -211,8 +214,12 @@ struct Shelf<Item: Identifiable, Card: View>: View {
                     #endif
                 }
                 PageScrollView(.horizontal, position: $position) {
-                    LazyHStack(alignment: .top, spacing: Metrics.cardSpacing) {
-                        ForEach(items) { card($0) }
+                    Group {
+                        if eager {
+                            HStack(alignment: .top, spacing: Metrics.cardSpacing) { ForEach(items) { card($0) } }
+                        } else {
+                            LazyHStack(alignment: .top, spacing: Metrics.cardSpacing) { ForEach(items) { card($0) } }
+                        }
                     }
                     .padding(.horizontal, Metrics.gutter)
                     .padding(.vertical, 20)
@@ -228,6 +235,11 @@ struct Shelf<Item: Identifiable, Card: View>: View {
                 .scrollIndicators(.visible)
                 #endif
             }
+            #if os(tvOS)
+            // The title too, so a row that starts right at the screen's edge is found from any card above it,
+            // also when it has only a card or two.
+            .focusSection()
+            #endif
         }
     }
 
