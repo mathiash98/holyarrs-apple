@@ -143,6 +143,16 @@ enum Player {
         }
     }
 
+    /// A link was opened: close what is playing first (without going back to its show), then go on.
+    static func closeForLink(_ done: @escaping () -> Void) {
+        guard let top = topViewController(), let base = top.presentingViewController else { return done() }
+        (top as? EpisodePlayerViewController)?.returnToShow = nil
+        #if !os(visionOS)
+        (top as? MPVPlayerViewController)?.returnToShow = nil
+        #endif
+        base.dismiss(animated: false, completion: done)
+    }
+
     private static func topViewController() -> UIViewController? {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first

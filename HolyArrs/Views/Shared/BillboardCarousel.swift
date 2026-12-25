@@ -17,6 +17,8 @@ struct HeroSlide: Identifiable {
     var label: String? = nil
     /// How far it was watched.
     var progress: Double? = nil
+    /// The Jellyfin film or episode a Play button starts.
+    var playID: String? = nil
 }
 
 extension HeroSlide {
@@ -30,7 +32,7 @@ extension HeroSlide {
             meta: [it.ProductionYear.map(String.init), kind == "show" ? "Series" : "Movie", Self.stars(it.CommunityRating), (it.Genres ?? []).prefix(2).joined(separator: " · ")]
                 .compactMap { $0 }.filter { !$0.isEmpty },
             overview: it.Overview, route: route),
-            inLibrary: true, kind: kind, tmdb: tmdb, name: it.Name ?? "", route: route)
+            inLibrary: true, kind: kind, tmdb: tmdb, name: it.Name ?? "", route: route, playID: kind == "movie" ? it.Id : nil)
     }
 
     /// Something you are watching. `whole` is the film or the episode's series (name, art and TMDB id).
@@ -46,7 +48,7 @@ extension HeroSlide {
             headline: [it.isEpisode ? it.displayTitle : nil, left].compactMap { $0 }.joined(separator: " · "),
             meta: [whole.ProductionYear.map(String.init), it.isEpisode ? "Series" : "Movie"].compactMap { $0 },
             overview: it.Overview ?? whole.Overview, route: route),
-            inLibrary: true, kind: kind, tmdb: tmdb, name: name, route: route, progress: it.progress)
+            inLibrary: true, kind: kind, tmdb: tmdb, name: name, route: route, progress: it.progress, playID: it.Id)
     }
 
     /// TMDB has junk entries such as "Ticket+1-888-…" phone-number titles.

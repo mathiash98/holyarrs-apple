@@ -4,6 +4,7 @@ import SwiftUI
 struct HolyArrsApp: App {
     @UIApplicationDelegateAdaptor(OfflineAppDelegate.self) private var offlineDelegate
     @State private var app = AppModel()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -14,6 +15,10 @@ struct HolyArrsApp: App {
                 .font(.xBody)
                 #endif
                 .tint(Color(red: 0.95, green: 0.23, blue: 0.18))
+                .onOpenURL { url in
+                    guard let link = AppLink(url) else { return }
+                    Player.closeForLink { app.pendingLink = link }
+                }
                 .task {
                     OfflineHooks.attach(app)
                     if app.phase == .starting { await app.start() } // closing a full-screen player runs this task again
@@ -22,6 +27,13 @@ struct HolyArrsApp: App {
         #if os(visionOS)
         .windowStyle(.plain)
         .defaultSize(width: 1680, height: 1050)
+        #endif
+        #if os(tvOS)
+        .onChange(of: scenePhase) { _, p in if p == .background { TopShelf.scheduleRefresh() } }
+        .backgroundTask(.appRefresh(TopShelf.refreshID)) {
+            await TopShelf.scheduleRefresh() // the next one
+            await app.refreshTopShelf()
+        }
         #endif
 
     }
@@ -67,7 +79,7 @@ struct MainTabs: View {
                 Image(systemName: "person.crop.circle").accessibilityLabel("Settings and sign out")
             }
             #endif
-            Tab("Home", systemImage: "house", value: AppTab.home) { stack { HomeView() } }
+            Tab("Home", systemImage: "house", value: AppTab.home) { DebugStack(root: HomeView(), takesLinks: true) }
             Tab("Library", systemImage: "film.stack", value: AppTab.library) { stack { LibraryView() } }
             Tab("Explore", systemImage: "sparkles.tv", value: AppTab.explore) { stack { ExploreView() } }
             Tab("Search", systemImage: "magnifyingglass", value: AppTab.search, role: .search) { stack { SearchView() } }
@@ -85,7 +97,9 @@ struct MainTabs: View {
         #endif
         .onAppear {
             if let t = app.debugStartTab.flatMap(AppTab.init(rawValue:)) { tab = t }
+            if app.pendingLink != nil { tab = .home }
         }
+        .onChange(of: app.pendingLink) { _, link in if link != nil { tab = .home } }
     }
 
     @ViewBuilder
@@ -94,10 +108,11 @@ struct MainTabs: View {
     }
 }
 
-/// A NavigationStack that can open a debug route once (for simulator screenshots).
+/// A NavigationStack that can open a debug route once (for simulator screenshots), and for Home the links from the Apple TV home screen.
 struct DebugStack<Root: View>: View {
     @Environment(AppModel.self) private var app
     let root: Root
+    var takesLinks = false
     @State private var path = NavigationPath()
 
     var body: some View {
@@ -110,6 +125,13 @@ struct DebugStack<Root: View>: View {
                 app.debugRoute = nil
                 path.append(r)
             }
+        }
+        // The app may have just started, or be open on any page.
+        .onChange(of: app.pendingLink, initial: true) { _, link in
+            guard takesLinks, let link else { return }
+            path = NavigationPath()
+            // HomeView starts what has to play.
+            if case let .open(route) = link { path.append(route); app.pendingLink = nil }
         }
     }
 }

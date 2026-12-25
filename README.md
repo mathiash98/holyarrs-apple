@@ -31,6 +31,7 @@ Use your own team id (Xcode › Settings › Accounts) and a bundle id you own. 
 ## Features
 
 - **Home**: a featured billboard with a **Featured** row under it: recent arrivals and new seasons mixed with Explore recommendations you do not have yet, movies and shows taking turns (up to 12). Moving along the row switches the billboard to that title (logo, year, runtime, ★ rating, overview) and plays its trailer; clicking a tile opens the title. Then rows of landscape logo tiles: Continue Watching and Next Up with progress bars (one click plays), New in your library, Trending Now, New seasons, Following and Coming soon, plus your requests, approvals and library totals.
+- **Apple TV home screen** (Top Shelf): with HolyArrs in the top row of apps, selecting it shows the Featured titles full screen above the apps, with Play and a button that opens the title. The list is renewed when Home loads, and in the background about every two hours (Apple TV picks the exact moment).
 - **Library**: Continue watching and Next up from Jellyfin (one click plays), then every movie and show in HolyArrs with sort and filter. 4K / FHD / HD / SD marks on everything you have.
 - **Explore**: the same billboard with its Featured row, your personal rows, browse by genre and category, and New & Popular with top-10 rows.
 - **Search**: your library first, then TMDB movies, shows and people. The system search keyboard, with dictation on Apple TV.
@@ -159,6 +160,8 @@ HolyArrs/
   Playback/   Jellyfin client, player, trailer previews
   Offline/    downloads, offline catalogue and player, offline launch
   Views/      one shared SwiftUI view per page
+Shared/       the list the app leaves for the Apple TV home screen
+TopShelf/     the extension that shows it there
 Config/       build settings (Local.xcconfig is yours)
 Docs/         screenshots
 ```
@@ -167,7 +170,7 @@ Docs/         screenshots
 
 - Library management pages (versions, files, rename, move), stats and music.
 - Health checks and every settings page.
-- Audio track choice before playback; Top Shelf content on Apple TV.
+- Audio track choice before playback.
 
 ## Contributing
 

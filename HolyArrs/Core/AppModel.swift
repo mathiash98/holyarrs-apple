@@ -26,6 +26,8 @@ final class AppModel {
     var debugRoute: Route?
     var debugQuery: String?
     var debugOpenAsk = false
+    /// A link that was opened (from the Apple TV home screen), until Home has handled it. It waits for the sign-in.
+    var pendingLink: AppLink?
     /// Seconds to play before the player closes itself (0 = off).
     var debugAutoPlay: Double = 0
 
@@ -46,7 +48,18 @@ final class AppModel {
         titleID.flatMap { cardArt["id:\($0)"] } ?? tmdb.flatMap { t in kind.flatMap { cardArt["\($0):\(t)"] } }
     }
 
+    private var starting: Task<Void, Never>?
+
+    /// Signs in with the saved login. The window and a background refresh may both ask for it: it runs once at a time.
     func start() async {
+        if let t = starting { return await t.value }
+        let t = Task { await signInSaved() }
+        starting = t
+        await t.value
+        starting = nil
+    }
+
+    private func signInSaved() async {
         #if DEBUG
         let env = ProcessInfo.processInfo.environment
         if let key = env["HOLYARRS_API_KEY"], !key.isEmpty {
@@ -186,6 +199,7 @@ final class AppModel {
     private func signInEnded(_ c: APIClient?) {
         guard phase == .signedIn, let c, client === c, !readOnly else { return }
         forgetSaved(c)
+        TopShelf.clear()
         signInNotice = "Your HolyArrs sign-in has ended. Sign in again to continue."
         client = nil
         me = nil
@@ -208,7 +222,7 @@ final class AppModel {
     }
 
     func saveJellyfin(_ j: JellyfinLogin) {
-        if jellyfin?.userID != j.userID { forgetTaste() }
+        if jellyfin?.userID != j.userID { forgetTaste(); TopShelf.clear() }
         jellyfin = j
         jellyfinClientCache = nil
         JellyfinStore.save(j)
@@ -386,6 +400,7 @@ final class AppModel {
         }
         forgetSaved(client)
         forgetTaste()
+        TopShelf.clear()
         seenElsewhere = [:]
         SeenStore.save([:])
         JellyfinStore.clear()
