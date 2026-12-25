@@ -1,55 +1,25 @@
+#if os(tvOS)
 import CryptoKit
 import ImageIO
 import UIKit
 
 /// The home screen shows only a picture until you swipe up, so the label, the title's logo (or name), the facts and a
-/// short description are drawn into it, over the row of apps.
-enum Poster {
-    /// Drawn pictures are kept, so each is made once.
-    private static let folder = URL.cachesDirectory.appending(path: "posters", directoryHint: .isDirectory)
+/// short description are drawn into it, over the row of apps. The app draws: an extension may use only about 26 MB.
+nonisolated enum Poster {
     /// Change it when the drawing changes.
-    private static let version = "2"
-    private static let size = CGSize(width: 2560, height: 1440)
+    private static let version = "4"
+    private static let size = CGSize(width: 1920, height: 1080) // small enough to hand twelve of them to the home screen
 
-    /// The drawn pictures by item id. Stops after `seconds`: the home screen does not wait for ever. The rest are
-    /// missing and are made the next time.
-    static func make(_ items: [TopShelfList.Item], seconds: Double) async -> [String: URL] {
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        var done: [String: URL] = [:]
-        await withTaskGroup(of: (String, URL?)?.self) { g in
-            g.addTask { try? await Task.sleep(for: .seconds(seconds)); return nil }
-            var waiting = items[...]
-            var running = 0
-            func next() { if let i = waiting.popFirst() { running += 1; g.addTask { (i.id, await file(i)) } } }
-            for _ in 0..<4 { next() }
-            while running > 0, let r = await g.next() {
-                guard let (id, url) = r else { break } // out of time
-                running -= 1
-                done[id] = url
-                next()
-            }
-            g.cancelAll()
-        }
-        return done
+    /// The same for the same words and pictures, so each is drawn once.
+    static func key(_ i: TopShelfList.Item) -> String {
+        let all = [version, i.picture, i.logo, i.title, i.context, i.facts, i.summary].map { $0 ?? "" }.joined(separator: "\n")
+        return SHA256.hash(data: Data(all.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Removes pictures of titles that left the list.
-    static func clean(keeping used: some Collection<URL>) {
-        let keep = Set(used.map(\.lastPathComponent))
-        for f in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where !keep.contains(f) {
-            try? FileManager.default.removeItem(at: folder.appending(path: f))
-        }
-    }
-
-    private static func file(_ i: TopShelfList.Item) async -> URL? {
-        let key = [version, i.picture, i.logo, i.title, i.context, i.facts, i.summary].map { $0 ?? "" }.joined(separator: "\n")
-        let url = folder.appending(path: SHA256.hash(data: Data(key.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined() + ".jpg")
-        if FileManager.default.fileExists(atPath: url.path) { return url }
+    @concurrent static func make(_ i: TopShelfList.Item) async -> Data? {
         async let logo = image(i.logo, maxPixels: 900)
         guard let art = await image(i.picture, maxPixels: Int(size.width)) else { return nil }
-        let drawnLogo = await logo
-        guard !Task.isCancelled, let data = draw(i, art: art, logo: drawnLogo) else { return nil }
-        do { try data.write(to: url, options: .atomic); return url } catch { return nil }
+        return draw(i, art: art, logo: await logo)
     }
 
     private static func image(_ address: String?, maxPixels: Int) async -> UIImage? {
@@ -68,7 +38,7 @@ enum Poster {
         format.scale = size.width / screen.width
         format.opaque = true
         format.preferredRange = .standard
-        return UIGraphicsImageRenderer(size: screen, format: format).jpegData(withCompressionQuality: 0.88) { r in
+        return UIGraphicsImageRenderer(size: screen, format: format).jpegData(withCompressionQuality: 0.75) { r in
             let c = r.cgContext
             let fill = max(screen.width / art.size.width, screen.height / art.size.height)
             let w = art.size.width * fill, h = art.size.height * fill
@@ -116,3 +86,4 @@ enum Poster {
         }
     }
 }
+#endif

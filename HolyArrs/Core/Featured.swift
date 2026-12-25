@@ -151,5 +151,8 @@ extension AppModel {
         let slides = await featuredSlides(home: h, trending: await trending, explore: await explore, watching: w.resume, next: w.next, taste: await taste, client: c)
         guard !Task.isCancelled, client === c else { return }
         TopShelf.publish(slides, client: c)
+        #if os(tvOS)
+        await TopShelf.finish()
+        #endif
     }
 }

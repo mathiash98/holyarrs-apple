@@ -2,10 +2,15 @@ import Foundation
 #if os(tvOS)
 import BackgroundTasks
 import TVServices
+import UIKit
 #endif
 
 /// Keeps the Apple TV home screen's list equal to the Featured row. Does nothing on other devices.
 enum TopShelf {
+    #if os(tvOS)
+    private static var task: Task<Void, Never>?
+    #endif
+
     static func publish(_ slides: [HeroSlide], client: APIClient) {
         #if os(tvOS)
         let items = slides.compactMap { s -> TopShelfList.Item? in
@@ -16,13 +21,38 @@ enum TopShelf {
                          logo: Self.picture(s.content.logo, client: client)?.absoluteString, picture: picture.absoluteString,
                          open: open, play: s.playID.flatMap { AppLink.play($0).url })
         }
-        let list = TopShelfList(items: items)
-        guard !items.isEmpty, list != TopShelfList.load(), list.save() else { return }
-        TVTopShelfContentProvider.topShelfContentDidChange()
+        guard !items.isEmpty else { return }
+        task?.cancel()
+        task = Task { await save(items) }
         #endif
     }
 
     #if os(tvOS)
+    /// Waits until the last list and its pictures are saved.
+    static func finish() async { await task?.value }
+
+    /// Draws the pictures that are missing, then hands the list over. Goes on for a moment when the app is left.
+    private static func save(_ items: [TopShelfList.Item]) async {
+        var more = UIBackgroundTaskIdentifier.invalid
+        func end() {
+            if more != .invalid { UIApplication.shared.endBackgroundTask(more) }
+            more = .invalid
+        }
+        // The system stops an app that does not end this in time.
+        more = UIApplication.shared.beginBackgroundTask(withName: "topshelf") { task?.cancel(); end() }
+        defer { end() }
+        var there = TopShelfList.posterNames()
+        for i in items where !there.contains(Poster.key(i)) {
+            let data = await Poster.make(i)
+            if Task.isCancelled { return } // signed out, or a newer list
+            if let data, TopShelfList.savePoster(data, Poster.key(i)) { there.insert(Poster.key(i)) }
+        }
+        let list = TopShelfList(items: items.map { i in var i = i; let k = Poster.key(i); i.poster = there.contains(k) ? k : nil; return i })
+        guard list != TopShelfList.load(), list.save() else { return }
+        TopShelfList.removePosters(except: Set(list.items.compactMap(\.poster)))
+        TVTopShelfContentProvider.topShelfContentDidChange()
+    }
+
     /// Also in project.yml, under BGTaskSchedulerPermittedIdentifiers.
     static let refreshID = "holyarrs.topshelf.refresh"
 
@@ -37,6 +67,7 @@ enum TopShelf {
     /// Signed out, or another person signed in.
     static func clear() {
         #if os(tvOS)
+        task?.cancel()
         TopShelfList.clear()
         TVTopShelfContentProvider.topShelfContentDidChange()
         #endif
