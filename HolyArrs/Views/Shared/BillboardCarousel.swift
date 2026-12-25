@@ -13,9 +13,42 @@ struct HeroSlide: Identifiable {
     var route: Route?
     /// The ask on a title that is not in the library (for the Ask / Asked button).
     var ask: AskBrief? = nil
+    /// Why it is in the row, on its card: "Keep watching", "New episodes", "Popular".
+    var label: String? = nil
+    /// How far it was watched.
+    var progress: Double? = nil
 }
 
 extension HeroSlide {
+    /// A title in the library you have not watched.
+    init(unwatched it: JFItem, tmdb: String?, client: JellyfinClient) {
+        let kind = it.Type == "Series" ? "show" : "movie"
+        let route: Route? = tmdb.map { .title(kind: kind, tmdb: $0) } ?? (kind == "show" ? .jellyfinSeries(it.Id) : nil)
+        self.init(id: "jf:\(it.Id)", content: BillboardContent(
+            kind: kind, tmdb: tmdb, name: it.Name ?? "", logo: client.logoImage(it), backdrop: client.wideImage(it),
+            headline: "In your library, not watched yet",
+            meta: [it.ProductionYear.map(String.init), kind == "show" ? "Series" : "Movie", Self.stars(it.CommunityRating), (it.Genres ?? []).prefix(2).joined(separator: " · ")]
+                .compactMap { $0 }.filter { !$0.isEmpty },
+            overview: it.Overview, route: route),
+            inLibrary: true, kind: kind, tmdb: tmdb, name: it.Name ?? "", route: route)
+    }
+
+    /// Something you are watching. `whole` is the film or the episode's series (name, art and TMDB id).
+    init(watching it: JFItem, of whole: JFItem, client: JellyfinClient) {
+        let kind = it.isEpisode ? "show" : "movie"
+        let tmdb = whole.ProviderIds?["Tmdb"]
+        let name = (it.isEpisode ? it.SeriesName : it.Name) ?? whole.Name ?? ""
+        let route: Route? = tmdb.map { .title(kind: kind, tmdb: $0) } ?? it.SeriesId.map { .jellyfinSeries($0) }
+        var left: String?
+        if let at = it.resumeSeconds, let all = it.RunTimeTicks { left = Fmt.runtime(max(1, Int((Double(all) / 10_000_000 - at) / 60))).map { "\($0) left" } }
+        self.init(id: "jf:\(it.SeriesId ?? it.Id)", content: BillboardContent(
+            kind: kind, tmdb: tmdb, name: name, logo: client.logoImage(whole), backdrop: client.wideImage(whole),
+            headline: [it.isEpisode ? it.displayTitle : nil, left].compactMap { $0 }.joined(separator: " · "),
+            meta: [whole.ProductionYear.map(String.init), it.isEpisode ? "Series" : "Movie"].compactMap { $0 },
+            overview: it.Overview ?? whole.Overview, route: route),
+            inLibrary: true, kind: kind, tmdb: tmdb, name: name, route: route, progress: it.progress)
+    }
+
     /// TMDB has junk entries such as "Ticket+1-888-…" phone-number titles.
     static func looksLikeSpam(_ name: String) -> Bool {
         name.filter(\.isNumber).count >= 7 || name.contains("+1-") || name.lowercased().contains("call ")
@@ -30,7 +63,7 @@ extension HeroSlide {
             headline: headline,
             meta: [m.year.map(String.init), m.kind == "show" ? "Series" : "Movie", Self.stars(m.score), m.fresh?.text].compactMap { $0 },
             overview: m.overview, route: m.route),
-            inLibrary: have, kind: m.kind, tmdb: m.tmdbID, titleID: m.title_id, name: m.displayName, route: m.route, ask: m.ask)
+            inLibrary: have, kind: m.kind, tmdb: m.tmdbID, titleID: m.title_id, name: m.displayName, route: m.route, ask: m.ask, label: m.fresh?.text)
     }
 
     /// "★ 7.4" from a 0–10 score (TMDB's average).
@@ -91,13 +124,18 @@ struct BillboardCarousel: View {
                     Shelf(title: rowTitle, items: slides) { slide in
                         let i = slides.firstIndex { $0.id == slide.id } ?? 0
                         TileCard(title: slide.name, // no line under it: the billboard already shows the year
-                                
                                  art: slide.content.backdrop, logo: slide.content.logo,
-                                 badge: i == index ? "Now showing" : nil,
+                                 badge: slide.label, progress: slide.progress,
                                  route: slide.route, kind: slide.kind, tmdb: slide.tmdb, titleID: slide.titleID,
                                  width: tileWidth,
                                  cornerIcon: statusIcon(slide),
                                  focusBinding: $tileFocus, focusID: slide.id)
+                        // The one in the billboard, while the row turns by itself (a focused card already stands out).
+                        .overlay {
+                            if i == index, tileFocus == nil {
+                                RoundedRectangle(cornerRadius: Metrics.corner, style: .continuous).strokeBorder(.white.opacity(0.85), lineWidth: 3)
+                            }
+                        }
                     }
                 }
             }
@@ -143,10 +181,10 @@ struct BillboardCarousel: View {
     // trailer stays as large as possible. Elsewhere the row starts just under a tall picture.
     #if os(tvOS)
     private var heroHeight: CGFloat { slides.count > 1 ? BillboardMetrics.fullScreen : height }
-    // The tiles end at the safe area (60 points above the screen's edge) and the next row starts right at it,
+    // The tiles end at the safe area (60 points above the screen's edge) and the next row starts just below the screen,
     // so nothing has to scroll while focus is in this row.
-    private var overlap: CGFloat { slides.count > 1 ? 380 : 90 }
-    private var textBottom: CGFloat { slides.count > 1 ? 400 : 110 }
+    private var overlap: CGFloat { slides.count > 1 ? 370 : 90 }
+    private var textBottom: CGFloat { slides.count > 1 ? 390 : 110 }
     /// A little smaller than other tiles, to leave more of the trailer free.
     private var tileWidth: CGFloat { 360 }
     #else

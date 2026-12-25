@@ -15,7 +15,8 @@ fi
 xcodebuild -project HolyArrs.xcodeproj -scheme HolyArrs -configuration Release \
   -destination "id=$UDID" -derivedDataPath build/dev \
   -allowProvisioningUpdates -allowProvisioningDeviceRegistration "${AUTH[@]}" \
-  build 2>&1 | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+  build 2>&1 | { grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true; } \
+  || { echo "The build failed, so nothing was installed." >&2; exit 1; }
 ROW="$(xcrun devicectl list devices 2>/dev/null | grep "$UDID" || true)"
 if [[ "$ROW" == *TV* ]]; then
   APP=build/dev/Build/Products/Release-appletvos/HolyArrs.app

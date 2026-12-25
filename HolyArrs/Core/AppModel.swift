@@ -208,6 +208,7 @@ final class AppModel {
     }
 
     func saveJellyfin(_ j: JellyfinLogin) {
+        if jellyfin?.userID != j.userID { forgetTaste() }
         jellyfin = j
         jellyfinClientCache = nil
         JellyfinStore.save(j)
@@ -279,6 +280,67 @@ final class AppModel {
         return c
     }
 
+    // MARK: Taste and watched
+
+    /// Goes up when something is marked as watched, so Home knows its rows are old.
+    private(set) var watchedVersion = 0
+    /// Titles marked as seen that are not on Jellyfin ("movie:350" and its genres).
+    private(set) var seenElsewhere = SeenStore.load()
+    private var tasteCache: Taste?
+    private var tasteTask: Task<Taste?, Never>?
+    private var tasteOutdated = false
+    /// Goes up with every read, so an older one that ends late does not replace a newer one.
+    private var tasteRead = 0
+
+    func watchedChanged() {
+        watchedVersion += 1
+        tasteOutdated = true
+    }
+
+    func setSeenElsewhere(_ key: String, genres: [String], _ seen: Bool) {
+        seenElsewhere[key] = seen ? genres : nil
+        SeenStore.save(seenElsewhere)
+        watchedChanged()
+    }
+
+    /// The Jellyfin user's taste. The saved one straight away, read again in the background when it is older than six
+    /// hours; only the first time, or after a change, it is waited for (four seconds at most).
+    func taste() async -> Taste? {
+        guard let j = jellyfinClient else { return nil }
+        let user = j.login.userID
+        if tasteCache == nil { tasteCache = TasteStore.load(user) }
+        if let t = tasteCache, !tasteOutdated, Date().timeIntervalSince(t.at) < 6 * 3600 { return t }
+        let wait = tasteCache == nil || tasteOutdated
+        if tasteTask == nil || tasteOutdated {
+            tasteOutdated = false
+            tasteRead += 1
+            let read = tasteRead
+            let seen = Array(seenElsewhere.values)
+            tasteTask = Task {
+                let t = try? await j.taste(seen: seen)
+                guard jellyfin?.userID == user, read == tasteRead else { return nil }
+                if let t { tasteCache = t; TasteStore.save(t, user) }
+                tasteTask = nil
+                return t
+            }
+        }
+        guard wait, let task = tasteTask else { return tasteCache }
+        let done = AsyncStream<Void> { s in
+            Task { _ = await task.value; s.finish() }
+            Task { try? await Task.sleep(for: .seconds(4)); s.finish() }
+        }
+        for await _ in done {}
+        return tasteCache
+    }
+
+    private func forgetTaste() {
+        if let user = jellyfin?.userID { TasteStore.clear(user) }
+        tasteTask?.cancel()
+        tasteTask = nil
+        tasteRead += 1
+        tasteCache = nil
+    }
+
     func signOut() async {
         if let client, case .session = client.credential, !readOnly {
             retireAppSignIn(saved)
@@ -289,6 +351,9 @@ final class AppModel {
             retireAppSignIn(saved)
         }
         forgetSaved(client)
+        forgetTaste()
+        seenElsewhere = [:]
+        SeenStore.save([:])
         JellyfinStore.clear()
         jellyfin = nil
         jellyfinClientCache = nil

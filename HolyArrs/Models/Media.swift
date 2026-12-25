@@ -40,6 +40,7 @@ nonisolated struct MediaItem: Codable, Hashable, Identifiable {
     var characters: [String]?
     var roles: [String]?
     var score: Double?
+    var genres: NameList?
 
     var tmdbID: String? { (tmdb_id ?? tmdb ?? ids?.tmdb)?.value }
     var displayName: String { name ?? title ?? "Untitled" }

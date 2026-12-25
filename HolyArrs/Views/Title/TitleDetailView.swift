@@ -30,6 +30,14 @@ struct TitleDetailView: View {
         var titleID: Int? { lib?.id ?? meta?.title_id }
         var inLibrary: Bool { lib != nil || meta?.in_library == true }
         var ask: AskBrief? { meta?.ask }
+        /// Jellyfin was asked, so a missing `jf` means it does not have the title.
+        var jellyfinAsked = false
+        /// The film, or every episode Jellyfin has (specials aside), is watched.
+        var watched: Bool {
+            if kind == "movie" { return jf?.UserData?.Played == true }
+            let e = jfEpisodes.filter { $0.ParentIndexNumber != 0 }
+            return !e.isEmpty && e.allSatisfy { $0.UserData?.Played == true }
+        }
         /// Kept, not worked out on every redraw: a long show has thousands of tracks.
         var tracks = TrackSummary([])
     }
@@ -40,6 +48,8 @@ struct TitleDetailView: View {
     @State private var notice: String?
     @State private var showConnect = false
     @State private var showQuality = false
+    @State private var showWatched = false
+    @State private var marking = false
     /// Bumped when a better copy starts to download, so its progress is followed although a file is already here.
     @State private var betterFound = 0
     /// Qualities kept as a copy of their own (such as 4K) that this person may ask for.
@@ -62,7 +72,8 @@ struct TitleDetailView: View {
                     ActionErrorBanner(message: $actionError)
                     if m.kind != "show" { TracksSection(tracks: m.tracks) }
                     if m.kind == "show" {
-                        SeasonsSection(tmdb: m.tmdb, seasons: seasons(m), library: m.lib?.show?.seasons ?? [], jfEpisodes: m.jfEpisodes, series: m.jf, poster: m.meta?.poster ?? m.lib?.poster) { ep in
+                        SeasonsSection(tmdb: m.tmdb, seasons: seasons(m), library: m.lib?.show?.seasons ?? [], jfEpisodes: m.jfEpisodes, series: m.jf, poster: m.meta?.poster ?? m.lib?.poster,
+                                       mark: { ep in Task { await mark(ep.Id, ep.UserData?.Played != true) } }) { ep in
                             Task { await play(ep, resume: true) }
                         }
                     }
@@ -92,6 +103,17 @@ struct TitleDetailView: View {
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text(qualityMessage(m))
+            }
+            .confirmationDialog("Watched", isPresented: $showWatched, titleVisibility: .visible) {
+                if let id = m.jf?.Id {
+                    Button(m.watched ? "Mark all as unwatched" : "Mark all as watched") { Task { await mark(id, !m.watched) } }
+                    ForEach(watchedSeasons(m)) { s in
+                        Button("\(s.name): \(s.watched ? "unwatched" : "watched")") { Task { await mark(s.id, !s.watched) } }
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This changes every episode in Jellyfin, on all your devices. For a single episode, press and hold it in the list.")
             }
             .sheet(isPresented: $showConnect) {
                 JellyfinConnectSheet {
@@ -269,6 +291,7 @@ struct TitleDetailView: View {
                 .secondaryAction()
                 .disabled(asking)
             }
+            watchedButton(m)
             if let key = m.meta?.trailerKey {
                 Button {
                     Task { await playTrailer(m, key: key) }
@@ -278,6 +301,66 @@ struct TitleDetailView: View {
                 .secondaryAction()
             }
         }
+    }
+
+    // MARK: Watched
+
+    /// An eye, or a check mark once watched. What Jellyfin has is marked there; other titles are remembered on this device.
+    @ViewBuilder
+    private func watchedButton(_ m: Model) -> some View {
+        let key = m.tmdb.map { "\(m.kind):\($0)" }
+        if let jf = m.jf, m.kind == "movie" || !m.jfEpisodes.isEmpty {
+            watchedButton(on: m.watched) {
+                if m.kind == "show" { showWatched = true } else { Task { await mark(jf.Id, !m.watched) } }
+            }
+        } else if let key, m.jf == nil, app.jellyfin == nil || (m.jellyfinAsked && m.lib?.hasFiles != true) {
+            let seen = app.seenElsewhere[key] != nil
+            watchedButton(on: seen) { app.setSeenElsewhere(key, genres: m.meta?.genres?.names ?? m.lib?.genres?.names ?? [], !seen) }
+        }
+    }
+
+    private func watchedButton(on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(on ? "Watched" : "Mark watched", systemImage: on ? "checkmark.circle.fill" : "eye")
+        }
+        .secondaryAction() // not disabled while it is sent: that would move the focus away
+    }
+
+    private struct WatchedSeason: Identifiable {
+        var id: String
+        var number: Int
+        var watched: Bool
+        var name: String { number == 0 ? "Specials" : "Season \(number)" }
+    }
+
+    private func watchedSeasons(_ m: Model) -> [WatchedSeason] {
+        var out: [WatchedSeason] = []
+        for (id, eps) in Dictionary(grouping: m.jfEpisodes, by: { $0.SeasonId }) {
+            guard let id else { continue }
+            out.append(WatchedSeason(id: id, number: eps.first?.ParentIndexNumber ?? 0, watched: eps.allSatisfy { $0.UserData?.Played == true }))
+        }
+        return out.sorted { $0.number < $1.number }
+    }
+
+    private func mark(_ id: String, _ played: Bool) async {
+        guard let j = app.jellyfinClient, !marking else { return }
+        marking = true
+        defer { marking = false }
+        do {
+            try await j.setPlayed(id, played)
+            app.watchedChanged()
+        } catch {
+            actionError = "Could not change it in Jellyfin: \(error.localizedDescription)"
+            return
+        }
+        // Only what Jellyfin knows is read again, so the page and its selected button stay as they are.
+        guard var m = state.value, let item = m.jf?.Id else { return }
+        if let fresh = try? await j.item(item) { m.jf = fresh }
+        if m.kind == "show" {
+            m.nextUp = (try? await j.nextUp(series: item, limit: 1))?.first
+            if let e = try? await j.episodes(series: item) { m.jfEpisodes = e }
+        }
+        state = .loaded(m)
     }
 
     // MARK: Better quality
@@ -587,8 +670,9 @@ struct TitleDetailView: View {
                         model.jfEpisodes = (try? await j.episodes(series: id)) ?? []
                     }
                     model.tracks = TrackSummary(kind == "show" ? model.jfEpisodes : [model.jf].compactMap { $0 })
-                    state = .loaded(model)
                 }
+                model.jellyfinAsked = true
+                state = .loaded(model)
             }
             if lib?.hasFiles == true, let l: AskLimit = try? await c.get("/asks/limit") {
                 extraQualities = ((kind == "show" ? l.qualities?.show : l.qualities?.movie) ?? []).filter { $0.extra == true || $0.id == "4k" }
@@ -645,6 +729,8 @@ struct SeasonsSection: View {
     var series: JFItem? = nil
     /// The show's poster, for episodes without a picture.
     var poster: String? = nil
+    /// Marks an episode as watched, or not watched when it is.
+    var mark: ((JFItem) -> Void)? = nil
     var play: ((JFItem) -> Void)? = nil
     @State private var selected: Int?
     @State private var episodes: [SeasonEpisodes.Episode] = []
@@ -687,7 +773,7 @@ struct SeasonsSection: View {
                         ForEach(rows) { e in
                             let jf = jfEpisodes.first { $0.ParentIndexNumber == selected && $0.IndexNumber == e.number }
                             HStack(spacing: 12) {
-                                EpisodeRow(e: e, jf: jf, seasonPoster: seasonPoster, showPoster: poster, play: play)
+                                EpisodeRow(e: e, jf: jf, seasonPoster: seasonPoster, showPoster: poster, mark: mark, play: play)
                                 OfflineEpisodeButton(item: jf, series: series)
                             }
                         }
@@ -740,6 +826,7 @@ struct EpisodeRow: View {
     var jf: JFItem? = nil
     var seasonPoster: String? = nil
     var showPoster: String? = nil
+    var mark: ((JFItem) -> Void)? = nil
     var play: ((JFItem) -> Void)? = nil
 
     var body: some View {
@@ -749,6 +836,12 @@ struct EpisodeRow: View {
                 #if os(visionOS)
                 .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 #endif
+                .contextMenu {
+                    if let mark {
+                        let seen = jf.UserData?.Played == true
+                        Button { mark(jf) } label: { Label(seen ? "Mark as not watched" : "Mark as watched", systemImage: seen ? "eye.slash" : "eye") }
+                    }
+                }
         } else {
             content
                 .panel(corner: 18, padding: 14)

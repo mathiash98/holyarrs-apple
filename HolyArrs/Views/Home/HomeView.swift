@@ -7,7 +7,7 @@ struct HomeView: View {
 
     struct Data {
         var home: HomeAnswer
-        /// The top slider: the newest titles in the library mixed with what is popular now.
+        /// The top slider: watching, new and popular titles mixed.
         var slides: [HeroSlide]
         var waiting: [Ask]
         var mine: [Ask]
@@ -20,6 +20,9 @@ struct HomeView: View {
     @State private var nextUp: [JFItem] = []
     @State private var latest: [JFItem] = []
     @State private var loadedAt = Date.distantPast
+    @State private var loadedVersion = 0
+    /// The half-watched items the top row was made from; it is made again when they change (something was watched).
+    @State private var slidesFrom: [String]?
     @Environment(\.scenePhase) private var scenePhase
     @State private var actionError: String?
     @State private var page = ScrollPosition(edge: .top)
@@ -86,7 +89,7 @@ struct HomeView: View {
         #endif
         // Again when it is shown after a while: the app stays open for days on a TV.
         .task(id: scenePhase) {
-            guard scenePhase == .active, state.value == nil || Date().timeIntervalSince(loadedAt) > 600 else { return }
+            guard scenePhase == .active, state.value == nil || Date().timeIntervalSince(loadedAt) > 600 || app.watchedVersion != loadedVersion else { return }
             let again = state.value != nil
             await load()
             if again { await loadJellyfin() }
@@ -155,36 +158,77 @@ struct HomeView: View {
             async let trending: DiscoverAnswer? = try? c.get("/discover?row=trending")
             async let messages: MessagesAnswer? = try? c.get("/messages?limit=20")
             async let explore: ExploreHead? = try? c.get("/explore/head?type=all&tz=\(TimeZone.current.identifier.q)")
+            async let watching = watchingNow()
+            async let taste = app.taste()
+            let version = app.watchedVersion
             var waiting: [Ask] = []
             if app.me?.can("approve") == true {
                 waiting = (try? await c.get("/asks?state=asked&limit=30", as: AsksAnswer.self))?.asks ?? []
             }
             let h = try await home
-            let slides = await heroSlides(home: h, trending: await trending, explore: await explore, client: c)
+            let w = await watching
+            let slides = await heroSlides(home: h, trending: await trending, explore: await explore, watching: w.resume, next: w.next, taste: await taste, client: c)
+            slidesFrom = w.resume.map(\.Id)
             let m = await mine
             state = .loaded(Data(home: h, slides: slides, waiting: waiting,
                                  mine: (m?.asks ?? []).filter { $0.state != "available" },
                                  trending: await trending, messages: await messages))
             loadedAt = Date()
+            loadedVersion = version
         } catch is CancellationError {
         } catch {
             if state.value == nil { state = .failed(error.localizedDescription) }
         }
     }
 
-    /// The top row: the newest arrivals in the library taking turns with what is most popular now (in the library or not).
-    private func heroSlides(home h: HomeAnswer, trending: DiscoverAnswer?, explore: ExploreHead?, client c: APIClient) async -> [HeroSlide] {
+    /// The top row: what you are watching, what is new and what is popular, mixed by `FeaturedMix`,
+    /// and unwatched library titles that fit your taste.
+    private func heroSlides(home h: HomeAnswer, trending: DiscoverAnswer?, explore: ExploreHead?, watching: [JFItem], next: [JFItem], taste: Taste?, client c: APIClient) async -> [HeroSlide] {
+        var slides: [String: HeroSlide] = [:]
+        var all: [FeaturedMix.Candidate] = []
+        func days(since s: String?) -> Double { HADate.parse(s).map { Date().timeIntervalSince($0) / 86400 } ?? 14 }
+        let year = Calendar.current.component(.year, from: .now)
+        let mine = Dictionary((taste?.titles ?? []).compactMap { t in t.key.map { ($0, t) } }, uniquingKeysWith: { a, _ in a })
+        func add(_ s: HeroSlide, _ reason: FeaturedMix.Reason, _ score: Double, genres: [String], have: Bool = true, extraKeys: [String] = []) {
+            let known = s.tmdb.flatMap { mine["\(s.kind ?? ""):\($0)"] }
+            // Watched already (a series with a new episode is not), or marked as seen.
+            if reason != .watching, known?.played == true || s.tmdb.map({ app.seenElsewhere["\(s.kind ?? ""):\($0)"] != nil }) == true { return }
+            slides[s.id] = s
+            let keys = [s.tmdb.map { "\(s.kind ?? ""):\($0)" }, s.titleID.map { "id:\($0)" }].compactMap { $0 } + extraKeys
+            all.append(.init(id: s.id, keys: Set(keys.isEmpty ? [s.id] : keys), kind: s.kind, scores: [reason: score],
+                             genres: genres.isEmpty ? known?.genres ?? [] : genres, have: have || known != nil))
+        }
+
+        // Watching: half-watched titles and the next episode of shows, one card per show. `item` is the film or the series.
+        if let j = app.jellyfinClient {
+            var seen = Set<String>()
+            let current = (watching + next).filter { seen.insert($0.SeriesId ?? $0.Id).inserted }.prefix(10)
+            var items: [String: JFItem] = [:]
+            await withTaskGroup(of: (String, JFItem?).self) { g in
+                for it in current { let id = it.SeriesId ?? it.Id; g.addTask { (id, try? await j.item(id)) } }
+                for await (id, x) in g { if let x { items[id] = x } }
+            }
+            for it in current {
+                let id = it.SeriesId ?? it.Id
+                let score = if it.resumeSeconds != nil { FeaturedMix.watching(daysAgo: days(since: it.UserData?.LastPlayedDate), progress: it.progress ?? 0) }
+                    else { FeaturedMix.nextUp(place: next.firstIndex { $0.Id == it.Id } ?? 0) }
+                add(HeroSlide(watching: it, of: items[id] ?? it, client: j), .watching, score, genres: items[id]?.Genres ?? [], extraKeys: ["jf:\(id)"])
+            }
+        }
+
+        // New in the library. Old arrivals only count when nothing else is there: they fade to nearly nothing.
         let recent = (h.arrived ?? []).filter { $0.kind != "artist" && $0.backdrop != nil }
-        let picks = Array((recent.isEmpty ? h.new_seasons ?? h.soon ?? [] : recent).prefix(7))
+        // All of them: a batch of old films added together must not push out the new season that came just before.
+        let picks = recent.isEmpty ? h.new_seasons ?? h.soon ?? [] : recent
         var titles: [Int: LibraryTitle] = [:]
         await withTaskGroup(of: (Int, LibraryTitle?).self) { g in
             for p in picks { if let id = p.title_id { g.addTask { (id, try? await c.get("/titles/\(id)", as: LibraryTitle.self)) } } }
             for await (id, t) in g { if let t { titles[id] = t } }
         }
-        let library: [HeroSlide] = picks.map { f in
+        for f in picks {
             let t = f.title_id.flatMap { titles[$0] }
             let tmdb = app.tmdbKey(titleID: f.title_id)?.tmdb ?? t?.ids?.tmdb?.value
-            return HeroSlide(id: "lib:\(f.id)", content: BillboardContent(
+            add(HeroSlide(id: "lib:\(f.id)", content: BillboardContent(
                 kind: f.kind, tmdb: tmdb, titleID: f.title_id, name: f.name ?? "",
                 logo: f.logo ?? t?.logo, backdrop: f.backdrop ?? t?.backdrop,
                 headline: f.line, rating: t?.rating,
@@ -192,24 +236,76 @@ struct HomeView: View {
                        (t?.genres?.names ?? []).prefix(2).joined(separator: " · ")]
                     .compactMap { $0 }.filter { !$0.isEmpty },
                 overview: t?.overview, route: f.route),
-                inLibrary: true, kind: f.kind, tmdb: tmdb, titleID: f.title_id, name: f.name ?? "", route: f.route)
+                inLibrary: true, kind: f.kind, tmdb: tmdb, titleID: f.title_id, name: f.name ?? "", route: f.route),
+                .new, FeaturedMix.new(daysAgo: days(since: f.at)) * (f.kind == "movie" ? FeaturedMix.newness(f.year, now: year, floor: 0.45) : 1),
+                genres: t?.genres?.names ?? [])
         }
-        let shown = Set(library.compactMap(\.titleID))
-        var seen = Set(library.compactMap { l in l.tmdb.map { "\(l.kind ?? ""):\($0)" } })
-        // Most popular first; Explore's picks fill up when the trending list is short.
-        let popular: [HeroSlide] = ((trending?.items ?? []) + (explore?.hero ?? []) + (explore?.head ?? []).flatMap { $0.items ?? [] })
+
+        // Popular, in the list's order; Explore's picks fill up when that list is short.
+        var seen = Set<String>()
+        let popular = ((trending?.items ?? []) + (explore?.hero ?? []) + (explore?.head ?? []).flatMap { $0.items ?? [] })
             .filter { m in
-                (m.backdrop ?? m.card_art) != nil && !HeroSlide.looksLikeSpam(m.displayName) && !(m.title_id.map(shown.contains) ?? false)
+                (m.backdrop ?? m.card_art) != nil && !HeroSlide.looksLikeSpam(m.displayName)
                     && seen.insert("\(m.kind ?? ""):\(m.tmdbID ?? m.displayName)").inserted
             }
-            .prefix(7).map { HeroSlide(item: $0, headline: "Popular now") }
-        // Alternate: newest, popular, newest, popular…
-        var out: [HeroSlide] = []
-        for i in 0 ..< max(library.count, popular.count) {
-            if i < library.count { out.append(library[i]) }
-            if i < popular.count { out.append(popular[i]) }
+        for (n, m) in popular.prefix(40).enumerated() {
+            let have = m.in_library == true || m.title_id != nil, genres = m.genres?.names ?? []
+            let score = FeaturedMix.popular(place: n) * FeaturedMix.newness(m.year, now: year, floor: 0.7) + (have ? 0 : 0.15 * (taste?.library.fit(genres) ?? 0))
+            add(HeroSlide(item: m, headline: "Popular now"), .popular, score, genres: genres, have: have)
         }
-        return out
+
+        // For you: in the library and never started, the forty best.
+        var unwatched: [String: Taste.Title] = [:]
+        if let taste {
+            let best = taste.titles.filter { !$0.played && !$0.started && $0.hasArt && !$0.genres.isEmpty }
+                .map { ($0, FeaturedMix.forYou(rating: $0.rating, fit: taste.watched.fit($0.genres), year: $0.year, now: year)) }
+                .sorted { $0.1 > $1.1 }.prefix(40)
+            for (t, score) in best {
+                if let k = t.key, app.seenElsewhere[k] != nil { continue }
+                unwatched["jf:\(t.id)"] = t
+                all.append(.init(id: "jf:\(t.id)", keys: Set([t.key, "jf:\(t.id)"].compactMap { $0 }), kind: t.kind, scores: [.forYou: score], genres: t.genres, have: true))
+            }
+        }
+
+        let day = Int(Date().timeIntervalSince1970 / 86400)
+        let picked = FeaturedMix.pick(all, limit: 12, day: day, watched: taste?.watched ?? GenreMix(), library: taste?.library ?? GenreMix())
+        if let j = app.jellyfinClient {
+            await withTaskGroup(of: (String, JFItem?).self) { g in
+                for p in picked where slides[p.id] == nil { if let t = unwatched[p.id] { g.addTask { (p.id, try? await j.item(t.id)) } } }
+                for await (id, x) in g { if let x { slides[id] = HeroSlide(unwatched: x, tmdb: x.ProviderIds?["Tmdb"], client: j) } }
+            }
+        }
+        return picked.compactMap { p in
+            guard var s = slides[p.id] else { return nil }
+            switch p.reason {
+            case .watching: s.label = "Keep watching"
+            case .popular: s.label = "Popular"
+            case .forYou: s.label = "For you"
+            case .new:
+                s.label = p.kind == "show" ? "New episodes" : "New"
+                // A show you watch: its card came from Jellyfin, the news about it from HolyArrs.
+                if let news = all.first(where: { $0.scores[.new] != nil && !$0.keys.isDisjoint(with: p.keys) }).flatMap({ slides[$0.id] }) {
+                    s.content.headline = news.content.headline
+                }
+            }
+            return s
+        }
+    }
+
+    /// Resume and Next Up for the top row, without letting a slow or sleeping Jellyfin hold the page back.
+    private func watchingNow() async -> (resume: [JFItem], next: [JFItem]) {
+        guard let j = app.jellyfinClient else { return ([], []) }
+        return await withTaskGroup(of: ([JFItem], [JFItem])?.self) { g in
+            g.addTask {
+                async let r = try? j.resume()
+                async let n = try? j.nextUp()
+                return (await r ?? [], await n ?? [])
+            }
+            g.addTask { try? await Task.sleep(for: .seconds(4)); return nil }
+            let first = await g.next() ?? nil
+            g.cancelAll()
+            return first ?? ([], [])
+        }
     }
 
     private func loadJellyfin() async {
@@ -220,6 +316,7 @@ struct HomeView: View {
         resume = await r ?? []
         nextUp = await n ?? []
         latest = await l ?? []
+        if state.value != nil, let from = slidesFrom, from != resume.map(\.Id) { await load() }
     }
 
     private func play(_ it: JFItem) async {

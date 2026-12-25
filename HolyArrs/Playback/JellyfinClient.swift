@@ -6,6 +6,7 @@ nonisolated struct JFItem: Codable, Hashable, Identifiable {
         var PlaybackPositionTicks: Int64?
         var Played: Bool?
         var PlayedPercentage: Double?
+        var LastPlayedDate: String?
     }
     var Id: String
     var Name: String?
@@ -36,6 +37,8 @@ nonisolated struct JFItem: Codable, Hashable, Identifiable {
     var MediaStreams: [Track]?
     var Width: Int?
     var Height: Int?
+    var Genres: [String]?
+    var CommunityRating: Double?
 
     var id: String { Id }
     var isEpisode: Bool { Type == "Episode" }
@@ -188,6 +191,23 @@ final class JellyfinClient {
 
     func item(_ id: String) async throws -> JFItem {
         try await get("/Users/\(login.userID)/Items/\(id)")
+    }
+
+    /// Every film and series with its genres, and every watched episode: what the taste is worked out from.
+    func taste(seen: [[String]]) async throws -> Taste {
+        async let all: JFItemsAnswer = get("/Users/\(login.userID)/Items?Recursive=true&IncludeItemTypes=Movie,Series&Fields=Genres,ProviderIds&EnableImageTypes=Backdrop&ImageTypeLimit=1")
+        async let done: JFItemsAnswer = get("/Users/\(login.userID)/Items?Recursive=true&IncludeItemTypes=Episode&IsPlayed=true&EnableImages=false")
+        return Taste(items: try await all.Items ?? [], episodes: try await done.Items ?? [], seen: seen)
+    }
+
+    /// Marks an item as watched or not, for this user on every device. A series or season takes all its episodes along.
+    func setPlayed(_ id: String, _ played: Bool) async throws {
+        let method = played ? "POST" : "DELETE"
+        do {
+            _ = try await request(method, "/UserPlayedItems/\(id)?userId=\(login.userID)")
+        } catch let e as APIError where e.status == 404 || e.status == 405 {
+            _ = try await request(method, "/Users/\(login.userID)/PlayedItems/\(id)") // before Jellyfin 10.9
+        }
     }
 
     func episodes(series: String) async throws -> [JFItem] {

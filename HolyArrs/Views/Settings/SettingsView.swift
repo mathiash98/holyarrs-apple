@@ -11,22 +11,22 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section("Account") {
-                LabeledContent("Signed in as", value: app.me?.name ?? "")
+                InfoRow("Signed in as", value: app.me?.name ?? "")
                 Button("Sign out", role: .destructive) { confirmSignOut = true }
             }
             Section("Server") {
-                LabeledContent("Address", value: app.serverURL)
-                LabeledContent("HolyArrs version", value: app.serverVersion ?? "…")
-                LabeledContent("Role", value: (app.me?.role ?? "").capitalized)
-                LabeledContent("Signed in with", value: signedInWith)
+                InfoRow("Address", value: app.serverURL)
+                InfoRow("HolyArrs version", value: app.serverVersion ?? "…")
+                InfoRow("Role", value: (app.me?.role ?? "").capitalized)
+                InfoRow("Signed in with", value: signedInWith)
                 if app.readOnly {
                     Label("Debug read-only mode: changes are blocked.", systemImage: "lock").foregroundStyle(.orange)
                 }
             }
             Section("Jellyfin (for playback)") {
                 if let j = app.jellyfin {
-                    LabeledContent("Server", value: j.server)
-                    LabeledContent("User", value: j.userName ?? j.userID)
+                    InfoRow("Server", value: j.server)
+                    InfoRow("User", value: j.userName ?? j.userID)
                 }
                 Button(app.jellyfin == nil ? "Connect Jellyfin…" : "Connect a different Jellyfin user…") { showJellyfin = true }
             }
@@ -40,11 +40,13 @@ struct SettingsView: View {
                 NavigationLink("Messages", value: Route.messages)
             }
             Section("App") {
-                LabeledContent("Version", value: appVersion)
+                InfoRow("Version", value: appVersion)
                 #if os(visionOS)
-                LabeledContent("Device", value: "Apple Vision Pro")
+                InfoRow("Device", value: "Apple Vision Pro")
+                #elseif os(tvOS)
+                InfoRow("Device", value: "Apple TV")
                 #else
-                LabeledContent("Device", value: "Apple TV")
+                InfoRow("Device", value: UIDevice.current.model)
                 #endif
             }
         }
@@ -67,6 +69,32 @@ struct SettingsView: View {
         let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
         let b = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
         return "\(v) (\(b))"
+    }
+}
+
+/// A line that only tells something. On Apple TV it can be selected all the same: the remote scrolls by moving the
+/// selection, so lines that cannot be selected were jumped over and could stay off the screen.
+private struct InfoRow: View {
+    let title: String
+    let value: String
+    @FocusState private var focused: Bool
+
+    init(_ title: String, value: String) {
+        self.title = title
+        self.value = value
+    }
+
+    var body: some View {
+        #if os(tvOS)
+        LabeledContent(title, value: value)
+            .padding(.horizontal, 20).padding(.vertical, 14)
+            .background(.white.opacity(focused ? 0.2 : 0), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .focusable()
+            .focused($focused)
+            .accessibilityElement(children: .combine)
+        #else
+        LabeledContent(title, value: value)
+        #endif
     }
 }
 
@@ -132,19 +160,12 @@ struct MessagesView: View {
                     } else {
                         LazyVStack(spacing: 12) {
                             ForEach(msgs) { msg in
-                                NavigationLink(value: msg.title_id.map { Route.libraryTitle($0) } ?? .messages) {
-                                    HStack(alignment: .top, spacing: 16) {
-                                        Circle().fill(msg.read_at == nil ? Color.accentColor : .clear).frame(width: 12, height: 12).padding(.top, 6)
-                                        VStack(alignment: .leading, spacing: 6) {
-                                            Text(msg.text ?? "").font(.xCallout).frame(maxWidth: .infinity, alignment: .leading)
-                                            Text([HADate.parse(msg.created_at)?.relative, msg.kind?.replacingOccurrences(of: "_", with: " ")].compactMap { $0 }.joined(separator: " · "))
-                                                .font(.xCaption).foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    .padding(16)
+                                if let id = msg.title_id {
+                                    NavigationLink(value: Route.libraryTitle(id)) { MessageLine(msg: msg) }
+                                        .rowButton(corner: 18)
+                                } else {
+                                    MessageLine(msg: msg).readable()
                                 }
-                                .rowButton(corner: 18)
-                                .disabled(msg.title_id == nil)
                             }
                         }
                     }
@@ -173,5 +194,42 @@ struct MessagesView: View {
     private func markRead() async {
         guard let c = app.client else { return }
         do { try await c.post("/messages/read"); await load() } catch { actionError = error.localizedDescription }
+    }
+}
+
+private struct MessageLine: View {
+    let msg: Message
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 16) {
+            Circle().fill(msg.read_at == nil ? Color.accentColor : .clear).frame(width: 12, height: 12).padding(.top, 6)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(msg.text ?? "").font(.xCallout).frame(maxWidth: .infinity, alignment: .leading)
+                Text([HADate.parse(msg.created_at)?.relative, msg.kind?.replacingOccurrences(of: "_", with: " ")].compactMap { $0 }.joined(separator: " · "))
+                    .font(.xCaption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(16)
+    }
+}
+
+private extension View {
+    /// Lets the Apple TV remote stop at text that does nothing when clicked.
+    func readable() -> some View { modifier(Readable()) }
+}
+
+private struct Readable: ViewModifier {
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        #if os(tvOS)
+        content
+            .background(.white.opacity(focused ? 0.2 : 0.06), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .focusable()
+            .focused($focused)
+        #else
+        content
+            .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        #endif
     }
 }

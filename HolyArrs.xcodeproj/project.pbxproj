@@ -22,6 +22,7 @@
 		43DEC728F3643D51E67B1535 /* APIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 963DA7F16290820547997183 /* APIClient.swift */; };
 		4C3DCCF23E7527BDC3E1C8EF /* Loadable.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B391D0006C644355591318F /* Loadable.swift */; };
 		524C0050CB1DE45A7A538FD8 /* Cards.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C198E17F04A8DCB61F7DAA3 /* Cards.swift */; };
+		5662F285DA56BE79A5238D8F /* FeaturedMix.swift in Sources */ = {isa = PBXBuildFile; fileRef = 033FD497C9FDB7968715C416 /* FeaturedMix.swift */; };
 		61DE71B81374B34C787759FC /* DownloadSubviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B4DA020BBD2909FAE7C7D63 /* DownloadSubviews.swift */; };
 		647C38C7303F35E9316D89AB /* Activity.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8C9DD6AE4BA4A59100A306C /* Activity.swift */; };
 		69981E7D5F8DA0EE23EB880A /* MPVScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0997C10691CAF03BD9C8561 /* MPVScreen.swift */; };
@@ -30,6 +31,7 @@
 		6C180CA8D1E591A46AA62395 /* OfflineSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 162B73C51C10653D3FF81114 /* OfflineSession.swift */; };
 		6D333E10C679DF820097F5E1 /* MPVUI in Frameworks */ = {isa = PBXBuildFile; platformFilters = (tvos, ios, ); productRef = C94D9BA1826BEAB3ABAD3AE5 /* MPVUI */; };
 		6F5F550FE35A1F36F0DA11BB /* OfflineRoot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 463D50A15A2C25C77D270071 /* OfflineRoot.swift */; };
+		6F80BE04434C94E947D4E2FE /* Taste.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B00B8362B2BCF61BEAF66E0 /* Taste.swift */; };
 		7795ED0151FAB30AD9CE800D /* SignInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F0CF073352BF92919EB4AD7 /* SignInView.swift */; };
 		80AED3469144C051A9632E53 /* Media.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47CA3365047BD235D94EB72B /* Media.swift */; };
 		95101F14A0C780FFAEDB6DDB /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4BD75DED69E6BAEE463807D /* LibraryView.swift */; };
@@ -61,8 +63,10 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		033FD497C9FDB7968715C416 /* FeaturedMix.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeaturedMix.swift; sourceTree = "<group>"; };
 		03FD8969A677E546471530F2 /* AskSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AskSheet.swift; sourceTree = "<group>"; };
 		0478F3F09927F32DF36BCD21 /* ImageLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageLoader.swift; sourceTree = "<group>"; };
+		0B00B8362B2BCF61BEAF66E0 /* Taste.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Taste.swift; sourceTree = "<group>"; };
 		0B488BE27AC7E9E4E90FC5E5 /* Ambient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Ambient.swift; sourceTree = "<group>"; };
 		1341FEC40A45EFC4901DEF31 /* TrailerPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrailerPreview.swift; sourceTree = "<group>"; };
 		162B73C51C10653D3FF81114 /* OfflineSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineSession.swift; sourceTree = "<group>"; };
@@ -182,8 +186,10 @@
 			children = (
 				B8C9DD6AE4BA4A59100A306C /* Activity.swift */,
 				B5D0EF0BCD6166050E129BFD /* Common.swift */,
+				033FD497C9FDB7968715C416 /* FeaturedMix.swift */,
 				E6F93FF709523CA9B3CB2D38 /* HomePeople.swift */,
 				47CA3365047BD235D94EB72B /* Media.swift */,
+				0B00B8362B2BCF61BEAF66E0 /* Taste.swift */,
 				65737C5DBF215AE3BB2FA6D3 /* Titles.swift */,
 			);
 			path = Models;
@@ -446,6 +452,7 @@
 				61DE71B81374B34C787759FC /* DownloadSubviews.swift in Sources */,
 				3A62D1C5D9B826960203F4CD /* DownloadsView.swift in Sources */,
 				C16A6B73E0F89FD4E5294669 /* ExploreView.swift in Sources */,
+				5662F285DA56BE79A5238D8F /* FeaturedMix.swift in Sources */,
 				F0626F6121246BF2BBAA417E /* HolyArrsApp.swift in Sources */,
 				E1F554BEFA5C9A75AC25BC25 /* HomePeople.swift in Sources */,
 				6ADD7D1404F3139664294805 /* HomeView.swift in Sources */,
@@ -477,6 +484,7 @@
 				D415A1A8CE0B965B69E379F2 /* SearchView.swift in Sources */,
 				E4D7E56FDF5376551FE50C17 /* SettingsView.swift in Sources */,
 				7795ED0151FAB30AD9CE800D /* SignInView.swift in Sources */,
+				6F80BE04434C94E947D4E2FE /* Taste.swift in Sources */,
 				FD0E595FB9B3B7C4444EECB0 /* TitleDetailView.swift in Sources */,
 				12F65C9D9799652D8D080C22 /* Titles.swift in Sources */,
 				EE382033A9367E4E9B64CCEA /* TrailerPreview.swift in Sources */,
