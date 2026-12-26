@@ -89,15 +89,51 @@ enum Player {
         if let start, start > 5 {
             await player.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 2, preferredTimescale: 600))
         }
-        let vc = PlayerViewController()
-        vc.player = player
-        vc.client = client
-        vc.startSeconds = start
+        let driver = JellyfinDriver(client: client, startSeconds: start, mayFallBack: engine == nil && PlayerEngine.hasMPV)
+        let vc = screen(player: player, driver: driver)
         vc.returnToShow = returnToShow
-        vc.mayFallBack = engine == nil && PlayerEngine.hasMPV
-        vc.attach(item: item, avItem: avItem, info: info, wantsSubtitles: wantsSubtitles)
+        driver.attach(item: item, avItem: avItem, info: info, wantsSubtitles: wantsSubtitles)
         present(vc)
     }
+
+    /// The screen for library playback: the system player, or on Vision Pro the curved screen when Settings has it on.
+    static func screen(player: AVPlayer, driver: PlayerDriver) -> any PlayerScreen {
+        let vc: any PlayerScreen
+        #if os(visionOS)
+        if CurvedPlayerViewController.isOn {
+            vc = CurvedPlayerViewController(player: player)
+        } else {
+            vc = PlayerViewController()
+            vc.ornaments = [CurveButton.ornament(player: player) { [weak vc] in if let vc { switchScreen(from: vc) } }]
+        }
+        #else
+        vc = PlayerViewController()
+        #endif
+        vc.player = player
+        vc.driver = driver
+        driver.screen = vc
+        return vc
+    }
+
+    #if os(visionOS)
+    /// Swaps the flat and the curved screen while the video goes on: the same player and session move to the other one.
+    static func switchScreen(from old: any PlayerScreen) {
+        guard let player = old.player, let driver = old.driver, let presenter = old.presentingViewController, !old.isBeingDismissed else { return }
+        let playing = player.timeControlStatus != .paused
+        UserDefaults.standard.set(!CurvedPlayerViewController.isOn, forKey: CurvedPlayerViewController.setting)
+        let back = old.returnToShow
+        // The old screen closes with nothing left to stop or report.
+        old.returnToShow = nil
+        old.driver = nil
+        old.player = nil
+        let new = screen(player: player, driver: driver)
+        new.returnToShow = back
+        new.modalPresentationStyle = .fullScreen
+        old.dismiss(animated: false) {
+            presenter.present(new, animated: false) { if playing { player.play() } }
+        }
+    }
+    #endif
 
     typealias StreamInfo = (url: URL, mediaSourceID: String, playSessionID: String, method: String, engine: PlayerEngine, textSubtitle: Int?)
 
@@ -143,9 +179,9 @@ enum Player {
         #endif
         guard let top = topViewController() else { return }
         top.present(vc, animated: true) {
-            if let vc = vc as? PlayerViewController {
+            if let vc = vc as? any PlayerScreen {
                 vc.player?.play()
-                vc.session?.started()
+                vc.driver?.began()
             }
             #if DEBUG
             if debugAutoClose > 0 {
@@ -160,7 +196,7 @@ enum Player {
     /// A link was opened: close what is playing first (without going back to its show), then go on.
     static func closeForLink(_ done: @escaping () -> Void) {
         guard let top = topViewController(), let base = top.presentingViewController else { return done() }
-        (top as? EpisodePlayerViewController)?.returnToShow = nil
+        (top as? any PlayerScreen)?.returnToShow = nil
         #if !os(visionOS)
         (top as? MPVPlayerViewController)?.returnToShow = nil
         #endif
@@ -176,27 +212,55 @@ enum Player {
     }
 }
 
-/// Return to the episode's series through the player's native Back control.
-class EpisodePlayerViewController: AVPlayerViewController {
+/// A full-screen player: the system one, or the curved screen on Vision Pro.
+protocol PlayerScreen: UIViewController {
+    var player: AVPlayer? { get set }
+    var driver: PlayerDriver? { get set }
+    /// Opens the episode's series when the player closes.
+    var returnToShow: (() -> Void)? { get set }
+}
+
+extension PlayerScreen {
+    /// Call from viewDidDisappear.
+    func screenDidDisappear() {
+        guard isBeingDismissed || presentingViewController == nil else { return }
+        returnToShow?()
+        returnToShow = nil
+        driver?.closed()
+        driver = nil
+    }
+}
+
+/// What goes on behind a player screen: reporting the position and moving on to the next episode.
+class PlayerDriver {
+    weak var screen: (any PlayerScreen)?
+    init() {}
+    var player: AVPlayer? { screen?.player }
+    /// The screen is up and the video was told to play.
+    func began() {}
+    /// The screen is gone.
+    func closed() {}
+}
+
+/// The system player. Return to the episode's series through its native Back control.
+final class PlayerViewController: AVPlayerViewController, PlayerScreen {
+    var driver: PlayerDriver?
     var returnToShow: (() -> Void)?
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        if isBeingDismissed || presentingViewController == nil {
-            returnToShow?()
-            returnToShow = nil
-        }
+        screenDidDisappear()
     }
 }
 
-/// The player screen. Owns the Jellyfin session and moves on to the next episode when one ends.
-final class PlayerViewController: EpisodePlayerViewController {
-    var session: JellyfinPlayback?
-    var client: JellyfinClient?
+/// Streams from Jellyfin: owns the session and moves on to the next episode when one ends.
+final class JellyfinDriver: PlayerDriver {
+    private var session: JellyfinPlayback?
+    private let client: JellyfinClient
     /// Where this item was asked to start, for the hand-over to mpv.
-    var startSeconds: Double?
+    private var startSeconds: Double?
     /// Whether mpv may take over when this player cannot play the file.
-    var mayFallBack = false
+    private var mayFallBack: Bool
     private var current: JFItem?
     private var endObserver: NSObjectProtocol?
     private var statusObserver: NSKeyValueObservation?
@@ -204,9 +268,19 @@ final class PlayerViewController: EpisodePlayerViewController {
     private var watchdog: Task<Void, Never>?
     private var subtitles: Task<Void, Never>?
 
+    init(client: JellyfinClient, startSeconds: Double?, mayFallBack: Bool) {
+        self.client = client
+        self.startSeconds = startSeconds
+        self.mayFallBack = mayFallBack
+    }
+
+    private var isClosing: Bool { screen?.isBeingDismissed ?? true }
+
+    override func began() { session?.started() }
+
     func attach(item: JFItem, avItem: AVPlayerItem, info: Player.StreamInfo, wantsSubtitles: Bool) {
         subtitles?.cancel()
-        guard let client, let player else { return }
+        guard let player else { return }
         current = item
         session = JellyfinPlayback(client: client, itemID: item.Id, mediaSourceID: info.mediaSourceID, playSessionID: info.playSessionID, method: info.method, player: player)
         if wantsSubtitles, let index = info.textSubtitle { showSubtitles(avItem, client: client, itemID: item.Id, mediaSourceID: info.mediaSourceID, index: index) }
@@ -254,34 +328,35 @@ final class PlayerViewController: EpisodePlayerViewController {
     }
 
     private func fallBack() {
-        guard mayFallBack, let client, let current, !isBeingDismissed else { return }
+        guard mayFallBack, let screen, let current, !isClosing else { return }
         mayFallBack = false
         stopWatching()
         let now = player?.currentTime().seconds ?? 0
-        let back = returnToShow
-        returnToShow = nil
-        Player.replace(self, with: current, client: client, from: now.isFinite && now > 5 ? now : startSeconds, engine: .mpv, returnToShow: back)
+        let back = screen.returnToShow
+        screen.returnToShow = nil
+        Player.replace(screen, with: current, client: client, from: now.isFinite && now > 5 ? now : startSeconds, engine: .mpv, returnToShow: back)
     }
 
     /// Autoplay: the episode ended, so start the next one in the same player.
     private func playNext() async {
-        guard let client, let current, current.isEpisode,
+        guard let current, current.isEpisode,
               UserDefaults.standard.object(forKey: "autoplayNext") as? Bool ?? true,
-              let next = await client.nextEpisode(after: current), self.current?.Id == current.Id, !isBeingDismissed else { return }
+              let next = await client.nextEpisode(after: current), self.current?.Id == current.Id, !isClosing else { return }
         session?.stop()
         session = nil
         do {
             let info = try await client.playback(itemID: next.Id, engine: nil)
-            guard self.current?.Id == current.Id, !isBeingDismissed else { return }
+            guard self.current?.Id == current.Id, !isClosing else { return }
             if info.engine == .mpv {
-                let back = returnToShow
-                returnToShow = nil
-                Player.replace(self, with: next, client: client, from: nil, engine: nil, returnToShow: back)
+                guard let screen else { return }
+                let back = screen.returnToShow
+                screen.returnToShow = nil
+                Player.replace(screen, with: next, client: client, from: nil, engine: nil, returnToShow: back)
                 return
             }
             let avItem = Player.makeItem(next, info)
             let wantsSubtitles = await Player.holdSubtitles(avItem, info)
-            guard self.current?.Id == current.Id, !isBeingDismissed else { return }
+            guard self.current?.Id == current.Id, !isClosing else { return }
             player?.appliesMediaSelectionCriteriaAutomatically = info.textSubtitle == nil
             mayFallBack = PlayerEngine.hasMPV
             startSeconds = nil
@@ -290,25 +365,22 @@ final class PlayerViewController: EpisodePlayerViewController {
             player?.play()
             session?.started()
         } catch {
-            dismiss(animated: true)
+            screen?.dismiss(animated: true)
         }
     }
 
-    override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
-        if isBeingDismissed || presentingViewController == nil {
-            current = nil
-            subtitles?.cancel()
-            stopWatching()
-            if let o = endObserver { NotificationCenter.default.removeObserver(o) }
-            endObserver = nil
-            // Report the stop (with the position) first, then detach the stream so AVPlayer cannot
-            // ask for the HLS playlist again and restart a transcode after the session ended.
-            session?.stop()
-            session = nil
-            player?.pause()
-            player?.replaceCurrentItem(with: nil)
-        }
+    override func closed() {
+        current = nil
+        subtitles?.cancel()
+        stopWatching()
+        if let o = endObserver { NotificationCenter.default.removeObserver(o) }
+        endObserver = nil
+        // Report the stop (with the position) first, then detach the stream so AVPlayer cannot
+        // ask for the HLS playlist again and restart a transcode after the session ended.
+        session?.stop()
+        session = nil
+        player?.pause()
+        player?.replaceCurrentItem(with: nil)
     }
 }
 

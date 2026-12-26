@@ -10,6 +10,8 @@
 		08841667598F6DBBDD4E0C0A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C8E66823BD85ACA9888BF549 /* Assets.xcassets */; };
 		0F6A2BD028270AF30580E380 /* BillboardCarousel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 537EDF77AD4580EDA1B699E9 /* BillboardCarousel.swift */; };
 		12F65C9D9799652D8D080C22 /* Titles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65737C5DBF215AE3BB2FA6D3 /* Titles.swift */; };
+		13604C34F6DBFF704F0B79C7 /* CurvedScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FD8583A740186AB6BBDBA98 /* CurvedScreen.swift */; };
+		19FCD54114600C8F2F0B4F52 /* CurvedMesh.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2A91A4CF45BDD75AD91BD76 /* CurvedMesh.swift */; };
 		27120CA29E044C200302B0D6 /* MediaFacts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CE145962508B694A2814CE1 /* MediaFacts.swift */; };
 		27C9A3B8680DC41D80D80012 /* AppFonts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33A97506D9A341348DB370D0 /* AppFonts.swift */; };
 		2933E2D2752A1A102B0BD141 /* OfflineControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42160F8D20C476B0FB7A3F25 /* OfflineControls.swift */; };
@@ -131,6 +133,7 @@
 		7DCE090A27DB17FF1AB4E770 /* CalendarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarView.swift; sourceTree = "<group>"; };
 		7ECBE7464176AB3C701B4B73 /* OfflineStream.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineStream.swift; sourceTree = "<group>"; };
 		7F0CF073352BF92919EB4AD7 /* SignInView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignInView.swift; sourceTree = "<group>"; };
+		7FD8583A740186AB6BBDBA98 /* CurvedScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CurvedScreen.swift; sourceTree = "<group>"; };
 		836D496C57E0BBF83510DAC2 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		8B4DA020BBD2909FAE7C7D63 /* DownloadSubviews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadSubviews.swift; sourceTree = "<group>"; };
 		959E4C65FADD82EA9BC8D8CC /* Platform.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Platform.swift; sourceTree = "<group>"; };
@@ -152,6 +155,7 @@
 		D2983AA4898770F0A495CCAA /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		DC99631E3EAE258A0B373643 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		DEC19E457278EA72AC5D25D0 /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
+		E2A91A4CF45BDD75AD91BD76 /* CurvedMesh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CurvedMesh.swift; sourceTree = "<group>"; };
 		E6F93FF709523CA9B3CB2D38 /* HomePeople.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomePeople.swift; sourceTree = "<group>"; };
 		ECBAFE54183407A1BB0F08EF /* Keychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keychain.swift; sourceTree = "<group>"; };
 		F2E5CBED7EAD41B2B9001078 /* PageScrollView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageScrollView.swift; sourceTree = "<group>"; };
@@ -263,6 +267,8 @@
 		948614D02FCDB991B02E8F00 /* Playback */ = {
 			isa = PBXGroup;
 			children = (
+				E2A91A4CF45BDD75AD91BD76 /* CurvedMesh.swift */,
+				7FD8583A740186AB6BBDBA98 /* CurvedScreen.swift */,
 				5E6F673D1E089BB108457A22 /* JellyfinClient.swift */,
 				A0997C10691CAF03BD9C8561 /* MPVScreen.swift */,
 				B26D54D51E8A2952B37577D9 /* Player.swift */,
@@ -547,6 +553,8 @@
 				A932B93A4D1FC2A39D982138 /* CalendarView.swift in Sources */,
 				524C0050CB1DE45A7A538FD8 /* Cards.swift in Sources */,
 				A41F74E80B40CDC6C85D6E36 /* Common.swift in Sources */,
+				19FCD54114600C8F2F0B4F52 /* CurvedMesh.swift in Sources */,
+				13604C34F6DBFF704F0B79C7 /* CurvedScreen.swift in Sources */,
 				61DE71B81374B34C787759FC /* DownloadSubviews.swift in Sources */,
 				3A62D1C5D9B826960203F4CD /* DownloadsView.swift in Sources */,
 				C16A6B73E0F89FD4E5294669 /* ExploreView.swift in Sources */,
@@ -662,7 +670,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 8;
+				CURRENT_PROJECT_VERSION = 11;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -758,7 +766,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 8;
+				CURRENT_PROJECT_VERSION = 11;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;

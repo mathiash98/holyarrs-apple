@@ -6,6 +6,9 @@ struct SettingsView: View {
     @State private var showJellyfin = false
     @AppStorage("autoplayPreviews") private var autoplayPreviews = true
     @AppStorage("autoplayNext") private var autoplayNext = true
+    #if os(visionOS)
+    @AppStorage(CurvedPlayerViewController.setting) private var curvedScreen = false
+    #endif
     @AppStorage("previewsMuted") private var previewsMuted = false
 
     var body: some View {
@@ -35,6 +38,9 @@ struct SettingsView: View {
                 Toggle("Play previews muted", isOn: $previewsMuted)
                     .disabled(!autoplayPreviews)
                 Toggle("Autoplay next episode", isOn: $autoplayNext)
+                #if os(visionOS)
+                Toggle("Curved screen", isOn: $curvedScreen)
+                #endif
             }
             Section("Messages") {
                 NavigationLink("Messages", value: Route.messages)

@@ -19,13 +19,15 @@ enum OfflinePlayback {
     @discardableResult
     static func play(_ rec: OfflineItem, from start: Double?, openShow: @escaping (String) -> Void) -> String? {
         guard let url = OfflineStore.shared.localURL(rec.id) else { return "This download is not on the device any more." }
-        let vc = OfflinePlayerViewController()
+        let driver = OfflineDriver()
+        let player = AVPlayer()
+        let vc = Player.screen(player: player, driver: driver)
         #if os(visionOS)
         if rec.isEpisode, let seriesID = rec.seriesID {
             vc.returnToShow = { openShow(seriesID) }
         }
         #endif
-        vc.load(rec, url: url, from: start)
+        driver.load(rec, url: url, from: start)
         #if os(visionOS)
         vc.modalPresentationStyle = .fullScreen
         #endif
@@ -43,7 +45,7 @@ enum OfflinePlayback {
     }
 }
 
-final class OfflinePlayerViewController: EpisodePlayerViewController {
+final class OfflineDriver: PlayerDriver {
     private var current: OfflineItem?
     private var timer: Timer?
     private var endObserver: NSObjectProtocol?
@@ -52,11 +54,7 @@ final class OfflinePlayerViewController: EpisodePlayerViewController {
         let item = AVPlayerItem(asset: AVURLAsset(url: url))
         item.externalMetadata = Player.metadata(title: rec.isEpisode ? (rec.seriesName ?? rec.name) : rec.name,
                                                 subtitle: rec.isEpisode ? rec.title : rec.year.map(String.init))
-        if let player {
-            player.replaceCurrentItem(with: item)
-        } else {
-            player = AVPlayer(playerItem: item)
-        }
+        player?.replaceCurrentItem(with: item)
         if let start, start > 5 {
             player?.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 2, preferredTimescale: 600))
         }
@@ -88,13 +86,11 @@ final class OfflinePlayerViewController: EpisodePlayerViewController {
             load(next, url: url, from: next.resumeSeconds)
             player?.play()
         } else {
-            dismiss(animated: true)
+            screen?.dismiss(animated: true)
         }
     }
 
-    override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
-        guard isBeingDismissed || presentingViewController == nil else { return }
+    override func closed() {
         savePosition()
         current = nil
         timer?.invalidate()
