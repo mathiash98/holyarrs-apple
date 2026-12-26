@@ -75,6 +75,8 @@ nonisolated struct JFPlaybackInfo: Codable {
     }
     nonisolated struct Stream: Codable {
         var `Type`: String?
+        var Index: Int?
+        var IsTextSubtitleStream: Bool?
         var Codec: String?
         var Profile: String?
         var VideoRange: String?
@@ -266,12 +268,23 @@ final class JellyfinClient {
         let engine = engine ?? PlayerEngine.best(for: src)
         if src.SupportsDirectPlay == true || engine == .mpv,
            let u = URL(string: base.absoluteString + "/Videos/\(itemID)/stream?static=true&MediaSourceId=\(srcID)&PlaySessionId=\(session)&api_key=\(login.accessToken)") {
-            return (u, srcID, session, "DirectPlay", engine)
+            return (u, srcID, session, "DirectPlay", engine, nil)
         }
         if let t = src.TranscodingUrl, let u = URL(string: base.absoluteString + t) {
-            return (u, srcID, session, t.contains("static=true") ? "DirectStream" : "Transcode", .native)
+            return (u, srcID, session, t.contains("static=true") ? "DirectStream" : "Transcode", .native,
+                    src.MediaStreams?.first { $0.Type == "Subtitle" && $0.IsTextSubtitleStream == true }?.Index)
         }
         throw APIError.transport("Jellyfin could not offer a stream Apple's player can play.")
+    }
+
+    /// Waits until the server has the text subtitles of a file ready. The first time it reads the whole file for them,
+    /// which takes minutes for a big one; one track brings all of them. False when it did not work out.
+    func prepareSubtitles(itemID: String, mediaSourceID: String, index: Int) async -> Bool {
+        guard let url = URL(string: base.absoluteString + "/Videos/\(itemID)/\(mediaSourceID)/Subtitles/\(index)/0/Stream.vtt") else { return false }
+        var req = URLRequest(url: url, timeoutInterval: 1800)
+        req.setValue(JellyfinAuth.authHeader(token: login.accessToken), forHTTPHeaderField: "Authorization")
+        guard let (_, resp) = try? await session.data(for: req) else { return false }
+        return (resp as? HTTPURLResponse)?.statusCode == 200
     }
 
     func reportStart(_ r: PlaybackReport) async { try? await post("/Sessions/Playing", r) }

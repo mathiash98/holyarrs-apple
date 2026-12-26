@@ -82,7 +82,10 @@ enum Player {
         }
         #endif
         let avItem = makeItem(item, info)
-        let player = AVPlayer(playerItem: avItem)
+        let wantsSubtitles = await holdSubtitles(avItem, info)
+        let player = AVPlayer()
+        player.appliesMediaSelectionCriteriaAutomatically = info.textSubtitle == nil
+        player.replaceCurrentItem(with: avItem)
         if let start, start > 5 {
             await player.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 2, preferredTimescale: 600))
         }
@@ -92,17 +95,28 @@ enum Player {
         vc.startSeconds = start
         vc.returnToShow = returnToShow
         vc.mayFallBack = engine == nil && PlayerEngine.hasMPV
-        vc.attach(item: item, avItem: avItem, info: info)
+        vc.attach(item: item, avItem: avItem, info: info, wantsSubtitles: wantsSubtitles)
         present(vc)
     }
 
-    typealias StreamInfo = (url: URL, mediaSourceID: String, playSessionID: String, method: String, engine: PlayerEngine)
+    typealias StreamInfo = (url: URL, mediaSourceID: String, playSessionID: String, method: String, engine: PlayerEngine, textSubtitle: Int?)
 
     static func makeItem(_ item: JFItem, _ p: StreamInfo) -> AVPlayerItem {
         let avItem = AVPlayerItem(url: p.url)
         avItem.externalMetadata = metadata(title: item.isEpisode ? (item.SeriesName ?? item.Name ?? "") : (item.Name ?? ""),
                                            subtitle: item.isEpisode ? item.displayTitle : item.ProductionYear.map(String.init))
         return avItem
+    }
+
+    /// Apple's player does not start until the subtitles it picked have arrived, and the server only has them after
+    /// reading the whole file. So the video starts without them. Call before the item gets a player.
+    /// Returns whether the system would have shown subtitles; `PlayerViewController` turns them on when they are ready.
+    static func holdSubtitles(_ avItem: AVPlayerItem, _ p: StreamInfo) async -> Bool {
+        guard p.textSubtitle != nil, let group = try? await avItem.asset.loadMediaSelectionGroup(for: .legible) else { return false }
+        avItem.selectMediaOptionAutomatically(in: group)
+        let wanted = avItem.currentMediaSelection.selectedMediaOption(in: group) != nil
+        avItem.select(nil, in: group)
+        return wanted
     }
 
     static func metadata(title: String, subtitle: String?) -> [AVMetadataItem] {
@@ -188,15 +202,29 @@ final class PlayerViewController: EpisodePlayerViewController {
     private var statusObserver: NSKeyValueObservation?
     private var failObserver: NSObjectProtocol?
     private var watchdog: Task<Void, Never>?
+    private var subtitles: Task<Void, Never>?
 
-    func attach(item: JFItem, avItem: AVPlayerItem, info: Player.StreamInfo) {
+    func attach(item: JFItem, avItem: AVPlayerItem, info: Player.StreamInfo, wantsSubtitles: Bool) {
+        subtitles?.cancel()
         guard let client, let player else { return }
         current = item
         session = JellyfinPlayback(client: client, itemID: item.Id, mediaSourceID: info.mediaSourceID, playSessionID: info.playSessionID, method: info.method, player: player)
+        if wantsSubtitles, let index = info.textSubtitle { showSubtitles(avItem, client: client, itemID: item.Id, mediaSourceID: info.mediaSourceID, index: index) }
         watch(avItem)
         if let o = endObserver { NotificationCenter.default.removeObserver(o) }
         endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: avItem, queue: .main) { [weak self] _ in
             Task { @MainActor in await self?.playNext() }
+        }
+    }
+
+    /// Turns on the subtitles the system prefers once the server has them, unless a track was picked by hand meanwhile.
+    private func showSubtitles(_ avItem: AVPlayerItem, client: JellyfinClient, itemID: String, mediaSourceID: String, index: Int) {
+        subtitles = Task { [weak self, weak avItem] in
+            guard await client.prepareSubtitles(itemID: itemID, mediaSourceID: mediaSourceID, index: index), !Task.isCancelled,
+                  let avItem, self?.player?.currentItem === avItem,
+                  let group = try? await avItem.asset.loadMediaSelectionGroup(for: .legible),
+                  avItem.currentMediaSelection.selectedMediaOption(in: group) == nil else { return }
+            avItem.selectMediaOptionAutomatically(in: group)
         }
     }
 
@@ -252,10 +280,13 @@ final class PlayerViewController: EpisodePlayerViewController {
                 return
             }
             let avItem = Player.makeItem(next, info)
+            let wantsSubtitles = await Player.holdSubtitles(avItem, info)
+            guard self.current?.Id == current.Id, !isBeingDismissed else { return }
+            player?.appliesMediaSelectionCriteriaAutomatically = info.textSubtitle == nil
             mayFallBack = PlayerEngine.hasMPV
             startSeconds = nil
             player?.replaceCurrentItem(with: avItem)
-            attach(item: next, avItem: avItem, info: info)
+            attach(item: next, avItem: avItem, info: info, wantsSubtitles: wantsSubtitles)
             player?.play()
             session?.started()
         } catch {
@@ -267,6 +298,7 @@ final class PlayerViewController: EpisodePlayerViewController {
         super.viewDidDisappear(animated)
         if isBeingDismissed || presentingViewController == nil {
             current = nil
+            subtitles?.cancel()
             stopWatching()
             if let o = endObserver { NotificationCenter.default.removeObserver(o) }
             endObserver = nil
