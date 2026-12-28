@@ -14,6 +14,15 @@ final class MPVPlayerViewController: UIHostingController<MPVScreen> {
         super.init(rootView: MPVScreen(model: model))
         modalPresentationStyle = .fullScreen
         view.backgroundColor = .black
+        #if os(tvOS)
+        for arrow in [UIPress.PressType.leftArrow, .rightArrow] {
+            let hold = UILongPressGestureRecognizer(target: self, action: #selector(heldArrow(_:)))
+            hold.allowedPressTypes = [NSNumber(value: arrow.rawValue)]
+            hold.allowedTouchTypes = []
+            hold.minimumPressDuration = 0.4
+            view.addGestureRecognizer(hold)
+        }
+        #endif
         model.close = { [weak self] in self?.dismiss(animated: true) }
         // Apple's player takes over (server conversion) when mpv cannot play the file either.
         model.fallBack = { [weak self] item, seconds in
@@ -29,6 +38,17 @@ final class MPVPlayerViewController: UIHostingController<MPVScreen> {
             Player.replace(self, with: item, client: model.client, from: nil, engine: nil, returnToShow: openShow)
         }
     }
+
+    #if os(tvOS)
+    @objc private func heldArrow(_ gesture: UILongPressGestureRecognizer) {
+        switch gesture.state {
+        case .began:
+            model.beginScanning(forward: gesture.allowedPressTypes.first?.intValue == UIPress.PressType.rightArrow.rawValue)
+        case .ended, .cancelled, .failed: model.endScanning()
+        default: break
+        }
+    }
+    #endif
 
     @available(*, unavailable)
     @MainActor dynamic required init?(coder aDecoder: NSCoder) { fatalError("not used") }
@@ -47,6 +67,25 @@ final class MPVPlayerViewController: UIHostingController<MPVScreen> {
         }
     }
 }
+
+#if os(tvOS)
+/// Preserve precise taps. Only repeated movement in the same direction accelerates.
+nonisolated struct RemoteSeek {
+    private var previous: TimeInterval?
+    private var direction = 0
+    private var count = 0
+
+    mutating func step(forward: Bool, at time: TimeInterval) -> Double {
+        let sign = forward ? 1 : -1
+        if direction != sign || time - (previous ?? time) > 0.5 { count = 0 }
+        direction = sign
+        previous = time
+        count += 1
+        let seconds = count <= 2 ? 10 : count <= 5 ? 30 : count <= 9 ? 60 : 120
+        return Double(sign * seconds)
+    }
+}
+#endif
 
 /// One mpv playback: the player, the Jellyfin session and what the controls show.
 @Observable
@@ -69,6 +108,11 @@ final class MPVPlayback {
     @ObservationIgnored private var seekTask: Task<Void, Never>?
     @ObservationIgnored private var mayFallBack: Bool
     @ObservationIgnored private var stopped = false
+    #if os(tvOS)
+    @ObservationIgnored var timelineFocused = false
+    @ObservationIgnored private var scanTask: Task<Void, Never>?
+    @ObservationIgnored private var remoteSeek = RemoteSeek()
+    #endif
 
     init(item: JFItem, stream: Player.StreamInfo, client: JellyfinClient, from start: Double?, mayFallBack: Bool) {
         self.item = item
@@ -164,6 +208,10 @@ final class MPVPlayback {
     }
 
     private func endSession() {
+        #if os(tvOS)
+        endScanning()
+        seekTask?.cancel()
+        #endif
         session?.stop()
         session = nil
     }
@@ -183,6 +231,30 @@ final class MPVPlayback {
         player.togglePlayback()
         showControls()
     }
+
+    #if os(tvOS)
+    func step(forward: Bool) {
+        guard scanTask == nil else { return }
+        skip(remoteSeek.step(forward: forward, at: ProcessInfo.processInfo.systemUptime))
+    }
+
+    func beginScanning(forward: Bool) {
+        guard timelineFocused, !stopped, scanTask == nil else { return }
+        scanTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, timelineFocused, !stopped else { return }
+                skip(remoteSeek.step(forward: forward, at: ProcessInfo.processInfo.systemUptime))
+                do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+            }
+        }
+    }
+
+    func endScanning() {
+        scanTask?.cancel()
+        scanTask = nil
+        remoteSeek = RemoteSeek()
+    }
+    #endif
 
     func skip(_ seconds: Double) { seek(to: position + seconds) }
 
@@ -251,6 +323,11 @@ struct MPVScreen: View {
         .persistentSystemOverlays(.hidden)
         #if os(tvOS)
         .onAppear { barFocused = true }
+        .onChange(of: barFocused, initial: true) { _, focused in
+            model.timelineFocused = focused
+            if !focused { model.endScanning() }
+        }
+        .onDisappear { model.endScanning() }
         .onPlayPauseCommand { model.togglePlay() }
         .onExitCommand {
             if model.controlsVisible, !model.player.isPaused, !model.isWaiting {
@@ -358,12 +435,13 @@ struct MPVScreen: View {
             .focused($barFocused)
             .onMoveCommand { d in
                 switch d {
-                case .left: model.skip(-10)
-                case .right: model.skip(10)
+                case .left: model.step(forward: false)
+                case .right: model.step(forward: true)
                 default: model.showControls()
                 }
             }
             .accessibilityLabel("Playback position")
+            .accessibilityValue(clock(model.position))
             trackMenus.disabled(!model.controlsVisible).opacity(shown)
         }
         .padding(.horizontal, 80)

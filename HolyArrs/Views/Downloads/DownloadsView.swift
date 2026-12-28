@@ -8,6 +8,9 @@ struct DownloadsView: View {
     @State private var chosen: DownloadRow?
     @State private var actionError: String?
     @State private var decideCount = 0
+    @State private var pending = Set<String>()
+    @State private var queueNotice: (id: String, text: String)?
+    @State private var loadVersion = 0
 
     var body: some View {
         PageScrollView {
@@ -34,15 +37,22 @@ struct DownloadsView: View {
         }
         .task { await loadDecideCount() }
         .confirmationDialog(chosen?.title ?? chosen?.name ?? "", isPresented: Binding(get: { chosen != nil }, set: { if !$0 { chosen = nil } }), titleVisibility: .visible, presenting: chosen) { row in
+            if row.state == "paused", let control = row.transferControl {
+                Button(control.label) { changeTransfer(row) }
+            }
+            ForEach(row.queueActions, id: \.self) { action in
+                Button(action.label) { changeQueue(row, action) }
+            }
+            if row.state != "paused", let control = row.transferControl {
+                Button(control.label) { changeTransfer(row) }
+            }
             if let id = row.title_id { NavigationLink("Open title", value: Route.libraryTitle(id)) }
             if let id = row.downloadID, id > 0, row.can_act == true {
                 if !row.isDone { Button("Mark failed and search again") { Task { await act("/downloads/\(id)/mark-failed") } } }
                 Button("Remove from downloader", role: .destructive) { Task { await remove(id) } }
             } else if let dl = row.downloader_id, let h = row.hash, !h.isEmpty, row.can_act == true {
                 // Items the downloader holds directly (id 0) are acted on by info hash.
-                let base = "/downloaders/\(dl)/items/\(h)"
-                if row.state == "paused" { Button("Resume") { Task { await act("\(base)/resume") } } }
-                else if !row.isDone { Button("Pause") { Task { await act("\(base)/pause") } } }
+                let base = "/downloaders/\(dl)/items/\(h.q)"
                 Button("Remove from downloader", role: .destructive) { Task { await act("\(base)/remove") } }
             }
             Button("Close", role: .cancel) {}
@@ -93,7 +103,29 @@ struct DownloadsView: View {
         if !active.isEmpty {
             LazyVStack(spacing: 12) {
                 ForEach(active) { r in
-                    Button { chosen = r } label: { DownloadRowView(row: r) }.rowButton(corner: 20)
+                    HStack(spacing: 20) {
+                        Button { chosen = r } label: { DownloadRowView(row: r) }.rowButton(corner: 20)
+                        if let control = r.transferControl {
+                            let queued = r.state == "queued" && r.queueActions.contains(.force)
+                            let label = queued ? DownloadRow.QueueAction.force.label : control.label
+                            Button {
+                                if queued { changeQueue(r, .force) } else { changeTransfer(r) }
+                            } label: {
+                                Label(label, systemImage: queued ? "forward.fill" : control.symbol)
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .opacity(pending.contains(r.id) ? 0 : 1)
+                                    .overlay { if pending.contains(r.id) { ProgressView() } }
+                            }
+                            .buttonStyle(.bordered)
+                            .accessibilityLabel("\(label) \(r.displayTitle)")
+                            #if os(iOS)
+                            .labelStyle(.iconOnly)
+                            #endif
+                        }
+                    }
+                    if let notice = queueNotice, notice.id == r.id {
+                        Text(notice.text).font(.xCaption).foregroundStyle(.secondary)
+                    }
                 }
             }
             .padding(.horizontal, Metrics.gutter)
@@ -116,10 +148,66 @@ struct DownloadsView: View {
         }
     }
 
+    private func changeQueue(_ row: DownloadRow, _ action: DownloadRow.QueueAction) {
+        guard let current = state.value?.downloads?.first(where: { $0.id == row.id }),
+              current.downloader_id == row.downloader_id, current.hash == row.hash,
+              current.queueActions.contains(action), let clientID = current.downloader_id,
+              let hash = current.hash, pending.insert(row.id).inserted else { return }
+        actionError = nil
+        queueNotice = nil
+        Task {
+            defer { pending.remove(row.id) }
+            guard let c = app.client else { return }
+            do {
+                let command = DownloadRow.QueueCommand(action: action, hashes: [hash])
+                try await c.post("/downloaders/\(clientID)/bulk", body: command)
+                let message = switch action {
+                case .force: "Force start requested"
+                case .top: "Moved to top of queue"
+                case .unforce: "Normal queue restored"
+                }
+                queueNotice = (row.id, message)
+                try await Task.sleep(for: .seconds(2))
+                await load()
+                if queueNotice?.id == row.id { queueNotice = nil }
+            } catch {
+                actionError = error.localizedDescription
+            }
+        }
+    }
+
+    private func changeTransfer(_ row: DownloadRow) {
+        // A confirmation dialog may outlive a poll. Never invert a stale action.
+        guard let path = row.transferControl?.path,
+              state.value?.downloads?.first(where: { $0.id == row.id })?.transferControl?.path == path,
+              pending.insert(row.id).inserted else { return }
+        actionError = nil
+        Task {
+            defer { pending.remove(row.id) }
+            guard let c = app.client else { return }
+            do {
+                try await c.post(path)
+                // The queue snapshot can lag behind the command by a few seconds.
+                for _ in 0..<5 {
+                    try await Task.sleep(for: .milliseconds(800))
+                    await load()
+                    guard state.value?.downloads?.first(where: { $0.id == row.id })?.transferControl?.path == path else { return }
+                }
+                actionError = "The downloader hasn’t confirmed the change yet. Check the status before trying again."
+            } catch {
+                actionError = error.localizedDescription
+            }
+        }
+    }
+
     private func load() async {
         guard let c = app.client else { return }
         do {
-            state = .loaded(try await c.get("/downloads/view?limit=200"))
+            loadVersion += 1
+            let version = loadVersion
+            let answer: DownloadsAnswer = try await c.get("/downloads/view?limit=200")
+            guard version == loadVersion else { return }
+            state = .loaded(answer)
         } catch is CancellationError {
         } catch {
             if state.value == nil { state = .failed(error.localizedDescription) }

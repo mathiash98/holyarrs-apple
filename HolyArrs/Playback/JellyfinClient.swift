@@ -229,24 +229,6 @@ final class JellyfinClient {
         return a.Items ?? []
     }
 
-    /// The newest episode of each series, the most recently added series first.
-    func latestEpisodes(limit: Int = 20) async throws -> [JFItem] {
-        let a: JFItemsAnswer = try await get("/Users/\(login.userID)/Items?Recursive=true&IncludeItemTypes=Episode&IsMissing=false&SortBy=DateCreated&SortOrder=Descending&Limit=300&Fields=Overview")
-        return Self.newestPerSeries(a.Items ?? [], limit: limit)
-    }
-
-    /// `items` come newest first. A season that arrived together is one card: its last episode (specials only when alone).
-    nonisolated static func newestPerSeries(_ items: [JFItem], limit: Int) -> [JFItem] {
-        var order: [String] = []
-        var best: [String: JFItem] = [:]
-        func rank(_ i: JFItem) -> (Int, Int) { (i.ParentIndexNumber ?? 0, i.IndexNumber ?? 0) }
-        for it in items {
-            let k = it.SeriesId ?? it.Id
-            if let b = best[k] { if rank(it) > rank(b) { best[k] = it } } else { order.append(k); best[k] = it }
-        }
-        return order.prefix(limit).compactMap { best[$0] }
-    }
-
     /// A landscape picture for an item: its own thumb/backdrop, or the series' for an episode.
     func wideImage(_ it: JFItem) -> String {
         if it.isEpisode, let p = it.ImageTags?["Primary"] { return base.absoluteString + "/Items/\(it.Id)/Images/Primary?maxWidth=800&tag=\(p)" }

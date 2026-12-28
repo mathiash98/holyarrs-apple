@@ -303,11 +303,25 @@ struct CategoryView: View {
 struct PosterGrid: View {
     let items: [MediaItem]
     var defaultKind: String? = nil
+    var showKind = false
+    var showCharacter = false
+
+    private func subtitle(_ item: MediaItem) -> String {
+        var parts = [String]()
+        if let year = item.year, year > 0 { parts.append(String(year)) }
+        if showKind { parts.append(item.kind == "show" ? "Show" : "Movie") }
+        if showCharacter, let role = item.characters?.first, !role.isEmpty { parts.append(role) }
+        return parts.joined(separator: " · ")
+    }
+
     var body: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: Metrics.posterWidth), spacing: Metrics.cardSpacing, alignment: .top)], spacing: Metrics.cardSpacing) {
             ForEach(items) { raw in
                 let it = defaultKind.map { raw.withKind($0) } ?? raw
-                PosterCard(title: it.displayName, subtitle: it.year.map(String.init), image: it.poster ?? it.card_art, badge: it.badge, route: it.route, kind: it.kind, tmdb: it.tmdbID, titleID: it.title_id, backdrop: it.backdrop ?? it.card_art)
+                PosterCard(title: it.displayName, subtitle: subtitle(it), image: it.poster ?? it.card_art,
+                           badge: it.badge, route: it.route, kind: it.kind, tmdb: it.tmdbID, titleID: it.title_id,
+                           backdrop: it.backdrop ?? it.card_art, inLibrary: it.in_library, ask: it.ask, focusID: raw.id)
+                    .id(raw.id)
             }
         }
         .padding(.horizontal, Metrics.gutter)

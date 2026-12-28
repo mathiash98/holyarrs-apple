@@ -133,6 +133,17 @@ struct MediaFilterPicker: View {
     private var options: [MediaFilter] { includesAll ? MediaFilter.allCases : [.movies, .shows] }
 
     var body: some View {
+        BrowsePicker(title: "Media type", options: options, selection: $selection, label: { $0.label })
+    }
+}
+
+struct BrowsePicker<Option: Hashable>: View {
+    let title: String
+    let options: [Option]
+    @Binding var selection: Option
+    let label: (Option) -> String
+
+    var body: some View {
         #if os(visionOS) || os(tvOS)
         HStack(spacing: 12) {
             ForEach(options, id: \.self) { option in
@@ -142,7 +153,7 @@ struct MediaFilterPicker: View {
                 } label: {
                     HStack(spacing: 6) {
                         if selected { Image(systemName: "checkmark") }
-                        Text(option.label)
+                        Text(label(option))
                     }
                     .frame(maxWidth: .infinity, minHeight: 52)
                     #if os(visionOS)
@@ -151,22 +162,22 @@ struct MediaFilterPicker: View {
                 }
                 #if os(tvOS)
                 .buttonStyle(.bordered)
-                .accessibilityLabel(option.label)
+                .accessibilityLabel(label(option))
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 #else
                 .buttonStyle(TapThroughButtonStyle())
                 .contentShape(.hoverEffect, Capsule())
                 .hoverEffect(.highlight)
                 .accessibilityRepresentation {
-                    Button(option.label) { selection = option }
+                    Button(label(option)) { selection = option }
                         .accessibilityAddTraits(selected ? .isSelected : [])
                 }
                 #endif
             }
         }
         #else
-        Picker("Media type", selection: $selection) {
-            ForEach(options, id: \.self) { Text($0.label).tag($0) }
+        Picker(title, selection: $selection) {
+            ForEach(options, id: \.self) { Text(label($0)).tag($0) }
         }
         .pickerStyle(.segmented)
         #endif

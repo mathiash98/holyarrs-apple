@@ -99,3 +99,63 @@ private struct RowFocusSection: ViewModifier {
     }
 }
 #endif
+
+/// Remember the card that opened a detail page, even when tvOS clears focus during the push.
+struct DiscoveryPage<Content: View>: View {
+    var firstNewID: String? = nil
+    @ViewBuilder let content: () -> Content
+
+    #if os(tvOS)
+    @FocusState private var focus: String?
+    @State private var lastCard: String?
+    @State private var returnTo: String?
+    #endif
+
+    var body: some View {
+        #if os(tvOS)
+        ScrollViewReader { proxy in
+            PageScrollView { content() }
+                .environment(\.discoveryFocus, $focus)
+                .onChange(of: focus) { _, id in
+                    if let id { lastCard = id }
+                }
+                .onDisappear { returnTo = lastCard }
+                .onChange(of: firstNewID) { _, id in
+                    if let id { returnTo = id }
+                }
+                .task(id: returnTo) {
+                    guard let id = returnTo else { return }
+                    // Materialize a lazy row before asking the focus engine to select its link.
+                    proxy.scrollTo(id, anchor: .center)
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    focus = id
+                    returnTo = nil
+                }
+        }
+        #else
+        PageScrollView { content() }
+        #endif
+    }
+}
+
+#if os(tvOS)
+extension EnvironmentValues {
+    @Entry var discoveryFocus: FocusState<String?>.Binding?
+}
+#endif
+
+struct DiscoveryFocus: ViewModifier {
+    let id: String?
+    #if os(tvOS)
+    @Environment(\.discoveryFocus) private var binding
+    #endif
+
+    func body(content: Content) -> some View {
+        #if os(tvOS)
+        content.modifier(BoundFocus(binding: binding, id: id))
+        #else
+        content
+        #endif
+    }
+}

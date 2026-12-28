@@ -145,6 +145,7 @@ struct TitleDetailView: View {
         .task(id: mainButton) {
             guard let b = mainButton, Date().timeIntervalSince(openedAt) < 6 else { return }
             try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
             mainFocus = b
         }
     }
@@ -174,7 +175,7 @@ struct TitleDetailView: View {
                                             standIn: app.rememberedArt(kind: m.kind, tmdb: m.tmdb, titleID: m.titleID),
                                             tagline: m.meta?.tagline, headline: notice, meta: [metaLine(m)], pills: pills(m), downloads: myMovieAsk(m) == nil ? downloads : [],
                                             overview: m.meta?.overview ?? m.lib?.overview ?? m.jf?.Overview),
-                  height: headerHeight, overviewLines: overviewLines) {
+                  height: headerHeight, overviewLines: overviewLines, animateBackdrop: false) {
             actions(m)
         }
         #if os(tvOS)

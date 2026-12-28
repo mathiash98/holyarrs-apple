@@ -99,6 +99,9 @@ nonisolated struct DownloadRow: Codable, Hashable, Identifiable {
     var started_at: String?
     var finished_at: String?
     var can_act: Bool?
+    var client_locked: Bool?
+    var downloader_gone: Bool?
+    var downloader_kind: String?
     var outside: Bool?
     var title_id: Int?
     var covers: String?
@@ -108,6 +111,7 @@ nonisolated struct DownloadRow: Codable, Hashable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case downloader_id, hash, live_key, state, label, text, progress, speed, up_speed, seeds, peers, active, seeding, phase, name, title, year, kind, version, downloader, size, started_at, finished_at, can_act, outside, title_id, covers, requested_by
+        case client_locked, downloader_gone, downloader_kind
         case downloadID = "id"
         case protocolName = "protocol"
     }
@@ -121,6 +125,53 @@ nonisolated struct DownloadRow: Codable, Hashable, Identifiable {
     }
 
     var isDone: Bool { phase == "done" || (progress ?? 0) >= 1 }
+
+    /// Managed downloads use their HolyArrs ID. Downloader-only items use the client and hash.
+    var transferControl: (label: String, symbol: String, path: String)? {
+        guard can_act == true, client_locked != true, downloader_gone != true,
+              ["", "qbittorrent", "sabnzbd", "nzbget", "rtorrent", "aria2"].contains(downloader_kind ?? ""),
+              state != "failed", state != "error", phase != "failed" else { return nil }
+        let paused = state == "paused" || phase == "paused"
+        guard !isDone || (paused && protocolName == "torrent") else { return nil }
+        let base: String
+        if let downloadID, downloadID > 0 {
+            base = "/downloads/\(downloadID)"
+        } else if let downloader_id, downloader_id > 0, let hash, !hash.isEmpty {
+            base = "/downloaders/\(downloader_id)/items/\(hash.q)"
+        } else {
+            return nil
+        }
+        if paused { return (isDone ? "Start seeding" : "Start", "play.fill", base + "/resume") }
+        return ("Pause", "pause.fill", base + "/pause")
+    }
+
+    // The server accepts these commands by info hash, even for a single managed download.
+    enum QueueAction: String, Encodable {
+        case force, top, unforce
+
+        var label: String {
+            switch self {
+            case .force: "Force start"
+            case .top: "Move to top of queue"
+            case .unforce: "Use normal queue"
+            }
+        }
+    }
+
+    struct QueueCommand: Encodable {
+        let action: QueueAction
+        let hashes: [String]
+    }
+
+    var queueActions: [QueueAction] {
+        guard !isDone, transferControl != nil, downloader_kind == "qbittorrent",
+              protocolName == "torrent", (downloader_id ?? 0) > 0, let hash, !hash.isEmpty else { return [] }
+        switch state {
+        case "queued", "paused": return [.force, .top]
+        case "downloading", "stalled": return [.force, .unforce]
+        default: return []
+        }
+    }
 
     var displayTitle: String {
         if let t = title, !t.isEmpty { return year.map { "\(t) (\($0))" } ?? t }

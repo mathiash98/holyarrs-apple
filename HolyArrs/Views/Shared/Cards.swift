@@ -18,6 +18,8 @@ struct PosterCard: View {
     var inLibrary: Bool? = nil
     var ask: AskBrief? = nil
 
+    var focusID: String? = nil
+
     private var shownImage: String? {
         #if os(tvOS)
         // HolyArrs stores Library posters at 342 pixels only; Jellyfin has the full size.
@@ -55,6 +57,8 @@ struct PosterCard: View {
                 .frame(width: width, height: width * 1.5)
                 .clipShape(RoundedRectangle(cornerRadius: Metrics.corner, style: .continuous))
             }
+            .accessibilityLabel([title, subtitle, badge].compactMap { $0 }.joined(separator: ", "))
+            .modifier(DiscoveryFocus(id: focusID))
             .cardButton()
             .ambientOnFocus(backdrop)
             .onAppear { app.rememberArt(backdrop, kind: kind, tmdb: tmdb, titleID: titleID) }
@@ -130,6 +134,7 @@ struct PersonCard: View {
             PersonCardLabel(name: name, detail: detail, image: image, size: size)
         }
         .buttonStyle(PersonFocusStyle())
+        .modifier(DiscoveryFocus(id: id.map { "person:\($0)" }))
         .disabled(id == nil || id?.isEmpty == true)
         #else
         VStack(spacing: titleGap) {
@@ -139,6 +144,7 @@ struct PersonCard: View {
                     .frame(width: size, height: size)
                     .clipShape(Circle())
             }
+            .accessibilityLabel([name, detail].compactMap { $0 }.joined(separator: ", "))
             .cardButton(corner: size / 2)
             .disabled(id == nil || id?.isEmpty == true)
             Text(name).font(.xCaption.weight(.medium)).lineLimit(1)
@@ -479,6 +485,7 @@ struct JellyfinShelf: View {
     let play: (JFItem) -> Void
     /// Something was marked as watched, so the rows are to be read again.
     var marked: () -> Void = {}
+    var onFocus: ((JFItem) -> Void)? = nil
 
     var body: some View {
         Shelf(title: title, items: items, eager: true) { it in
@@ -486,7 +493,8 @@ struct JellyfinShelf: View {
             TileCard(title: it.isEpisode ? (it.SeriesName ?? "") : (it.Name ?? ""),
                      line: it.isEpisode ? it.displayTitle : it.ProductionYear.map(String.init),
                      art: client.wideImage(it), logo: client.logoImage(it), progress: it.progress,
-                     route: route, action: route == nil ? { play(it) } : nil, plain: true)
+                     route: route, action: route == nil ? { play(it) } : nil, plain: true,
+                     onFocusChange: onFocus.map { report in { focused in if focused { report(it) } } })
                 #if os(tvOS)
                 .onPlayPauseCommand { play(it) }
                 #endif

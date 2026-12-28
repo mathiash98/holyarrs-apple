@@ -32,13 +32,13 @@ Use your own team id (Xcode › Settings › Accounts) and a bundle id you own. 
 
 - **Home**: a featured billboard with a **Featured** row under it: recent arrivals and new seasons mixed with Explore recommendations you do not have yet, movies and shows taking turns (up to 12). Moving along the row switches the billboard to that title (logo, year, runtime, ★ rating, overview) and plays its trailer; clicking a tile opens the title. Then rows of landscape logo tiles: Continue Watching and Next Up with progress bars (one click plays), New in your library, Trending Now, New seasons, Following and Coming soon, plus your requests, approvals and library totals.
 - **Apple TV home screen** (Top Shelf): with HolyArrs in the top row of apps, selecting it shows the Featured titles full screen above the apps, with Play and a button that opens the title. The list is renewed when Home loads, and in the background about every two hours (Apple TV picks the exact moment).
-- **Library**: Continue watching and Next up from Jellyfin (one click plays), then every movie and show in HolyArrs with sort and filter. 4K / FHD / HD / SD marks on everything you have.
+- **Library**: On Apple TV, move between titles to preview the artwork, synopsis and rating. Continue watching and Next up lead into recently added titles, top picks, short movies and genre rows. Full catalog below the shelves includes pending downloads and filters by type, title, cast or genre.
 - **Explore**: the same billboard with its Featured row, your personal rows, browse by genre and category, and New & Popular with top-10 rows.
-- **Search**: your library first, then TMDB movies, shows and people. The system search keyboard, with dictation on Apple TV.
+- **Search**: One grid for movies and shows, with exact matches first, library badges and a separate row for people. The system search keyboard, with dictation on Apple TV.
 - **Title pages**: trailer billboard, live download status (progress, speed, time left) for titles not in the library yet, status pills (quality, HDR, codec, source), Play / Resume (or the next episode), selected when the page opens; Swiftfin hand-off, trailer with sound, file quality (resolution, HDR, codec), seasons with per-episode play and progress, cast, collection and similar titles. **Ask** works like a My List button: one click asks for the movie or every season of a show, the button then shows the ask's status (and download progress inside it), and a second click takes the ask back. **Choose seasons** asks for only some seasons.
-- **People**: biography, known for, what is in your library, filmography.
+- **People**: Movies start with the newest releases. Switch to In library, Known for or Upcoming, or open the biography with the info button.
 - **Requests**: filter by state, approve, turn down with a note, remove.
-- **Downloads**: live list (refreshes every 3 seconds while visible) with progress, speed and ETA; pause, resume, remove; Decide (needs a decision, confirm match), History and Turned down.
+- **Downloads**: Pause or start transfers and check progress, speed and ETA. For a queued qBittorrent title, Force start bypasses the queue. Move to top of queue changes priority. Use normal queue ends forced downloading. Decide, History and Turned down are above the list.
 - **Calendar**: upcoming episodes and movie dates as cards, grouped by day.
 - **Settings**: server, account, Jellyfin connection, autoplay toggles, sign out.
 - **Offline** (Vision Pro, iPhone, iPad): download movies, episodes or whole seasons from Jellyfin (Original, High 1080p or Medium 720p) with subtitles, in the background. The Offline page lists them by show with storage use, delete and Remove watched, and plays them without a connection. Watch positions made offline go to Jellyfin when the server is back. When HolyArrs cannot be reached at launch the app opens on the Offline page and keeps your login.
@@ -65,6 +65,7 @@ HolyArrs manages the library; Jellyfin streams it. The app asks Jellyfin for Pla
 - Text subtitles arrive as WebVTT HLS renditions you pick in the player; picture subtitles (PGS) are burned in.
 - Playback start, progress and stop are reported to Jellyfin, so resume works across apps, and the transcode is ended when you close the player.
 - Episodes roll on to the next one when they end.
+- On the Apple TV mpv timeline, tap left or right to skip ten seconds. Hold or tap repeatedly to move faster. Changing direction restores fine control.
 
 Trailers play in the same player from the stream HolyArrs already resolved (`/api/v1/trailer`), and fall back to YouTube when HolyArrs has none.
 

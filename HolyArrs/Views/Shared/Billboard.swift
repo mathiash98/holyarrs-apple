@@ -30,6 +30,8 @@ struct Billboard<Actions: View>: View {
     let content: BillboardContent
     var height: CGFloat = BillboardMetrics.height
     var overviewLines = 3
+    /// Title details keep the original image still when the trailer is absent or has finished.
+    var animateBackdrop = true
     /// Shown under the buttons (the slider's page dots).
     var footer: AnyView? = nil
     /// Room under the text and buttons (more when a row of cards sits over the bottom of the picture).
@@ -55,7 +57,7 @@ struct Billboard<Actions: View>: View {
                 .transition(.opacity.animation(.easeInOut(duration: 0.6)))
                 .scaleEffect(zoom ? 1.08 : 1.0)
                 .animation(.easeInOut(duration: 24).repeatForever(autoreverses: true), value: zoom)
-                .onAppear { zoom = true }
+                .onAppear { zoom = animateBackdrop }
             TrailerPreview(kind: content.kind, tmdb: content.tmdb, muted: $muted, playing: $playing, waiting: $shaded, paused: trailerPaused)
             // Fades: dark to the left for text, and down into the page.
             LinearGradient(colors: [.black.opacity(0.5), .black.opacity(0.2), .clear], startPoint: .leading, endPoint: .trailing)

@@ -132,6 +132,7 @@ nonisolated struct LibraryTitle: Codable, Identifiable, Hashable {
     var logo: String?
     var artwork: [String]?
     var genres: NameList?
+    var people: [String]?
     var runtime_minutes: Int?
     var rating: String?
     var score: Double?

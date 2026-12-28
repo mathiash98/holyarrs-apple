@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// A person (`/people/{id}`): biography, known for, what is in the library, filmography and frequent co-stars.
 struct PersonView: View {
     @Environment(AppModel.self) private var app
     let id: String
@@ -8,29 +7,35 @@ struct PersonView: View {
     @State private var movies: [MediaItem] = []
     @State private var page = 1
     @State private var totalPages = 1
+    @State private var section = Section.movies
+    @State private var loadingMore = false
+    @State private var pageError: String?
+    @State private var firstNewID: String?
+    @State private var showBio = false
+
+    private enum Section: String, CaseIterable {
+        case movies = "Movies", library = "In library", known = "Known for", soon = "Upcoming"
+    }
 
     var body: some View {
         LoadView(state: state, retry: load) { p in
-            PageScrollView {
+            DiscoveryPage(firstNewID: firstNewID) {
                 VStack(alignment: .leading, spacing: Metrics.rowSpacing) {
                     header(p)
-                    MediaShelf(title: "Known for", items: p.known_for ?? [], defaultKind: "movie")
-                    MediaShelf(title: "In your library", items: p.library ?? [], defaultKind: "movie")
-                    MediaShelf(title: "Coming soon", items: p.coming_soon ?? [], defaultKind: "movie")
-                    if !movies.isEmpty {
-                        VStack(alignment: .leading, spacing: 14) {
-                            SectionTitle(text: "Movies", subtitle: p.stats.map { "\($0.films ?? 0) films · \($0.shows ?? 0) shows" })
-                            PosterGrid(items: movies, defaultKind: "movie")
-                            if page < totalPages {
-                                Button {
-                                    Task { await loadPage(page + 1) }
-                                } label: {
-                                    Label("More movies", systemImage: "chevron.down").frame(maxWidth: .infinity).padding()
-                                }
-                                .rowButton()
-                                .padding(.horizontal, Metrics.gutter)
-                            }
-                        }
+                    let sections = Section.allCases.filter { $0 == .movies || !items($0, p).isEmpty }
+                    if sections.count > 1 {
+                        BrowsePicker(title: "Filmography", options: sections, selection: $section, label: { $0.rawValue })
+                            .frame(maxWidth: 1100)
+                            .padding(.horizontal, Metrics.gutter)
+                    }
+                    let credits = items(section, p)
+                    if !credits.isEmpty {
+                        PosterGrid(items: credits, defaultKind: "movie", showCharacter: true)
+                    } else {
+                        EmptyNote(title: "No movie credits available", systemImage: "film")
+                    }
+                    if section == .movies && page < totalPages {
+                        moreButton
                     }
                     PeopleShelf(title: "Often with", people: p.often_with ?? [])
                 }
@@ -43,53 +48,106 @@ struct PersonView: View {
         .task { if state.value == nil { await load() } }
     }
 
+    private func items(_ section: Section, _ p: PersonAnswer) -> [MediaItem] {
+        switch section {
+        case .movies: movies
+        case .library: p.library ?? []
+        case .known: p.known_for ?? []
+        case .soon: p.coming_soon ?? []
+        }
+    }
+
+    private var moreButton: some View {
+        VStack(spacing: 12) {
+            if let pageError { Text(pageError).font(.xCallout) }
+            Button {
+                guard !loadingMore else { return }
+                loadingMore = true
+                pageError = nil
+            } label: {
+                Label(loadingMore ? "Loading…" : (pageError == nil ? "More movies" : "Try again"),
+                      systemImage: "chevron.down").frame(maxWidth: .infinity).padding()
+            }
+            .rowButton()
+            // A new button at the end must not carry focus away from the new posters.
+            .id(page)
+        }
+        .padding(.horizontal, Metrics.gutter)
+        .task(id: loadingMore) { if loadingMore { await loadMore() } }
+        .onDisappear { loadingMore = false }
+    }
+
     private func header(_ p: PersonAnswer) -> some View {
-        HStack(alignment: .top, spacing: 32) {
-            RemoteImage(path: p.person?.profile)
-                .frame(width: Metrics.isPhone ? 110 : 220, height: Metrics.isPhone ? 110 : 220)
-                .clipShape(Circle())
-            VStack(alignment: .leading, spacing: 10) {
-                Text(p.person?.name ?? "").font(.xLargeTitle.bold())
-                Text(detailLine(p)).font(.xHeadline).foregroundStyle(.secondary)
+        let size: CGFloat = Metrics.isPhone ? 72 : 132
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: Metrics.isPhone ? 12 : 24) {
+                RemoteImage(path: p.person?.profile)
+                    .frame(width: size, height: size)
+                    .clipShape(Circle())
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(p.person?.name ?? "").font(.xTitle.bold())
+                    Text(detailLine(p)).font(.xCallout).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
                 if let bio = p.person?.biography, !bio.isEmpty {
-                    Text(bio).font(.xCallout).lineLimit(8).frame(maxWidth: 1000, alignment: .leading)
+                    Button { showBio.toggle() } label: {
+                        Label(showBio ? "Hide biography" : "Biography", systemImage: "info.circle")
+                            .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                    }
                 }
             }
+            if showBio, let bio = p.person?.biography {
+                Text(bio).font(.xCallout)
+            }
         }
-        .panel(corner: 32, padding: 28)
         .padding(.horizontal, Metrics.gutter)
     }
 
     private func detailLine(_ p: PersonAnswer) -> String {
         var out: [String] = []
         if let d = p.person?.department { out.append(d) }
-        if let b = p.person?.birthday, let date = HADate.parse(b) { out.append("Born \(date.formatted(date: .long, time: .omitted))") }
-        if let place = p.person?.birthplace { out.append(place) }
-        if let s = p.stats, let a = s.first_year, let b = s.last_year { out.append("\(a)–\(b)") }
+        if let count = p.stats?.films { out.append("\(count) \(count == 1 ? "movie" : "movies")") }
+        if section == .movies || section == .library { out.append("Newest first") }
+        if showBio {
+            if let b = p.person?.birthday, let date = HADate.parse(b) { out.append("Born \(date.formatted(date: .long, time: .omitted))") }
+            if let place = p.person?.birthplace { out.append(place) }
+        }
         return out.joined(separator: " · ")
     }
 
+    // Sort before pagination. The server defaults to oldest first and puts unreleased credits last.
+    private func fetch(page: Int) async throws -> PersonAnswer {
+        guard let c = app.client else { throw APIError.transport("Please sign in again.") }
+        return try await c.get("/people/\(id.q)?sort=newest&page=\(page)")
+    }
+
     private func load() async {
-        guard let c = app.client else { return }
         do {
-            let p: PersonAnswer = try await c.get("/people/\(id.q)")
-            state = .loaded(p)
+            let p = try await fetch(page: 1)
+            guard !Task.isCancelled else { return }
             movies = p.movies ?? []
             page = p.page ?? 1
             totalPages = p.total_pages ?? 1
-        } catch is CancellationError {
+            state = .loaded(p)
         } catch {
-            state = .failed(error.localizedDescription)
+            if !Task.isCancelled { state = .failed(error.localizedDescription) }
         }
     }
 
-    private func loadPage(_ n: Int) async {
-        guard let c = app.client else { return }
-        if let p: PersonAnswer = try? await c.get("/people/\(id.q)?page=\(n)") {
-            let have = Set(movies.map(\.id))
-            movies += (p.movies ?? []).filter { !have.contains($0.id) }
-            page = n
+    private func loadMore() async {
+        defer { loadingMore = false }
+        do {
+            let next = page + 1
+            let p = try await fetch(page: next)
+            guard !Task.isCancelled else { return }
+            var have = Set(movies.map(\.id))
+            let additions = (p.movies ?? []).filter { have.insert($0.id).inserted }
+            movies += additions
+            page = next
             totalPages = p.total_pages ?? totalPages
+            firstNewID = additions.first(where: { $0.withKind("movie").route != nil })?.id
+        } catch {
+            if !Task.isCancelled { pageError = error.localizedDescription }
         }
     }
 }

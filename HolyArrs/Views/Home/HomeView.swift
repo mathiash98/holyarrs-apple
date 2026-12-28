@@ -18,7 +18,6 @@ struct HomeView: View {
     @State private var state: Loadable<Data> = .loading
     @State private var resume: [JFItem] = []
     @State private var nextUp: [JFItem] = []
-    @State private var latest: [JFItem] = []
     @State private var loadedAt = Date.distantPast
     @State private var loadedVersion = 0
     /// The half-watched items the top row was made from; it is made again when they change (something was watched).
@@ -37,7 +36,6 @@ struct HomeView: View {
                     ActionErrorBanner(message: $actionError)
                     if let j = app.jellyfinClient {
                         jellyfinRow("Continue Watching", resume, client: j)
-                        jellyfinRow("Latest Episodes", latest, client: j)
                         jellyfinRow("Next Up", nextUp, client: j)
                     }
                     homeTiles("New in your library", d.home.arrived, eager: app.jellyfinClient == nil)
@@ -182,13 +180,12 @@ struct HomeView: View {
     }
 
     private func loadJellyfin() async {
-        guard let j = app.jellyfinClient else { resume = []; nextUp = []; latest = []; return }
+        guard let j = app.jellyfinClient else { resume = []; nextUp = []; return }
         async let r = try? j.resume()
         async let n = try? j.nextUp()
-        async let l = try? j.latestEpisodes()
         resume = await r ?? []
-        nextUp = await n ?? []
-        latest = await l ?? []
+        let watching = Set(resume.compactMap(\.SeriesId))
+        nextUp = (await n ?? []).filter { !watching.contains($0.SeriesId ?? $0.Id) }
         if state.value != nil, let from = slidesFrom, from != resume.map(\.Id) { await load() }
     }
 

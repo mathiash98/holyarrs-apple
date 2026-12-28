@@ -238,5 +238,5 @@ struct ServerError: Decodable { let error: String? }
 
 extension String {
     /// Percent-encodes a query value.
-    var q: String { addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~"))) ?? self }
+    nonisolated var q: String { addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~"))) ?? self }
 }

@@ -1,0 +1,19 @@
+name: Discovery
+options:
+  deploymentTarget: {tvOS: "26.0"}
+targets:
+  DiscoveryTests:
+    type: bundle.ui-testing
+    platform: tvOS
+    sources: [DiscoveryTests.swift]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: local.holyarrs.discoverytests
+        SWIFT_VERSION: "5.0"
+schemes:
+  DiscoveryTests:
+    build:
+      targets: {DiscoveryTests: all}
+    test:
+      targets: [DiscoveryTests]
